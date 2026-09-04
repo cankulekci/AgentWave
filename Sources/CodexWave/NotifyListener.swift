@@ -1,5 +1,6 @@
 import Foundation
 import CodexWaveCore
+import Darwin
 
 @MainActor
 final class NotifyListener {
@@ -26,12 +27,44 @@ final class NotifyListener {
                 handler(event)
             }
         }
+        restoreActiveEvents(handler: handler)
     }
 
     func stop() {
         if let observer {
             DistributedNotificationCenter.default().removeObserver(observer)
             self.observer = nil
+        }
+    }
+
+    func restoreActiveEvents(
+        handler: @escaping @MainActor @Sendable (CodexNotifyEvent) -> Void
+    ) {
+        let directory = CodexNotifyHook.applicationSupportDirectory
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ) else { return }
+
+        for url in urls where CodexNotifyHook.isActiveStateFileName(url.lastPathComponent) {
+            guard let json = try? String(contentsOf: url, encoding: .utf8),
+                  let event = CodexNotifyEvent.parse(json: json),
+                  event.isLifecycleSignal,
+                  event.kind == .running,
+                  let processID = event.processID,
+                  CodexNotifyHook.activeStateURL(agent: event.agent, processID: processID) == url,
+                  LifecycleActivityPolicy.shouldRemainActive(
+                    agent: event.agent,
+                    processID: processID,
+                    processAlive: Self.isProcessAlive(processID),
+                    stateFileExists: FileManager.default.fileExists(atPath: url.path),
+                    expectedProcessStartIdentifier: event.processStartIdentifier,
+                    currentProcessStartIdentifier: ProcessIdentity.startIdentifier(processID: processID)
+                  ) else {
+                try? FileManager.default.removeItem(at: url)
+                continue
+            }
+            handler(event)
         }
     }
 
@@ -46,5 +79,12 @@ final class NotifyListener {
             try? FileManager.default.removeItem(at: url)
         }
         try? FileManager.default.removeItem(at: CodexNotifyHook.legacyPayloadURL)
+    }
+
+    private static func isProcessAlive(_ processID: Int32) -> Bool {
+        if Darwin.kill(processID, 0) == 0 {
+            return true
+        }
+        return errno == EPERM
     }
 }

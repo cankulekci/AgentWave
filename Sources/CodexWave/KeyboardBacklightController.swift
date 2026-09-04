@@ -7,12 +7,12 @@ import OSLog
 enum BacklightBackend: String, CaseIterable, Sendable {
     case coreBrightness = "CoreBrightness"
     case ioKit = "IOKit"
-    case simulation = "Preview only"
+    case unavailable = "Unavailable"
 }
 
 final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
     @Published var currentBrightness: Float = 0.5
-    @Published var backend: BacklightBackend = .simulation
+    @Published var backend: BacklightBackend = .unavailable
     @Published var isAvailable: Bool = false
 
     private let logger = Logger(subsystem: "com.codexwave.CodexWave", category: "Backlight")
@@ -24,11 +24,9 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         return queue
     }()
     private var ioKitService: io_object_t = 0
-    private var hardwareBackend: BacklightBackend = .simulation
+    private var hardwareBackend: BacklightBackend = .unavailable
     private var simulatedBrightness: Float = 0.5
-    /// Pending release of manual control (used by fadeUpStay to keep the light on).
-    /// Only touched on hardwareQueue.
-    private var releaseWorkItem: DispatchWorkItem?
+    private var animationStartingBrightness: Float?
 
     private func onHardwareQueue<T>(_ work: () -> T) -> T {
         if DispatchQueue.getSpecific(key: Self.hardwareQueueKey) != nil {
@@ -41,13 +39,13 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         hardwareQueue.async { [weak self] in
             guard let self = self else { return }
 
-            var resolved: BacklightBackend = .simulation
+            var resolved: BacklightBackend = .unavailable
             if self.coreBrightness.open(), self.coreBrightness.usingKeyboardClient() {
                 resolved = .coreBrightness
                 self.logger.log("Initialized CoreBrightness backend (keyboardClient)")
             } else {
                 #if arch(arm64)
-                self.logger.log("KeyboardBrightnessClient unavailable on Apple Silicon; using preview only")
+                self.logger.log("KeyboardBrightnessClient unavailable on Apple Silicon")
                 #else
                 if self.openIOKit() {
                     resolved = .ioKit
@@ -56,7 +54,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
                 #endif
             }
 
-            if resolved == .simulation {
+            if resolved == .unavailable {
                 self.logger.log("No writable keyboard backend – hardware stays untouched")
             }
 
@@ -66,7 +64,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.backend = finalBackend
-                self.isAvailable = (finalBackend != .simulation)
+                self.isAvailable = (finalBackend != .unavailable)
                 self.currentBrightness = brightness
             }
         }
@@ -84,7 +82,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
             return coreBrightness.getBrightness()
         case .ioKit:
             return getIOKitBrightness()
-        case .simulation:
+        case .unavailable:
             return simulatedBrightness
         }
     }
@@ -96,7 +94,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
                 return self.coreBrightness.getBrightness()
             case .ioKit:
                 return self.getIOKitBrightness()
-            case .simulation:
+            case .unavailable:
                 return self.simulatedBrightness
             }
         }
@@ -113,7 +111,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
                 }
             case .ioKit:
                 self.setIOKitBrightness(clamped)
-            case .simulation:
+            case .unavailable:
                 break
             }
         }
@@ -122,38 +120,47 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Takes manual control of the backlight (disables auto brightness, suspends idle dimming)
-    /// so the system doesn't override or suppress the animation.
-    func beginAnimation() {
+    /// Takes manual control of the backlight and returns the brightness from
+    /// before the first animation in a chain. Preempting signals reuse that
+    /// value instead of treating an in-flight dark frame as the new baseline.
+    @discardableResult
+    func beginAnimation() -> Float {
         onHardwareQueue {
-            self.releaseWorkItem?.cancel()
-            self.releaseWorkItem = nil
+            if animationStartingBrightness == nil {
+                animationStartingBrightness = readBrightness(for: hardwareBackend)
+            }
             self.coreBrightness.beginManualControl()
             self.coreBrightness.unsuppressBacklight()
+            return animationStartingBrightness ?? simulatedBrightness
         }
     }
 
-    /// Returns control to the system (restores auto brightness, idle dimming).
-    /// Synchronous so it also completes reliably during app termination.
+    /// Restores the pre-animation brightness before returning control to the
+    /// system. Synchronous so termination cannot strand a partial frame.
     func endAnimation() {
-        onHardwareQueue {
-            self.releaseWorkItem?.cancel()
-            self.releaseWorkItem = nil
-            self.coreBrightness.endManualControl()
-        }
-    }
-
-    /// Keeps manual control for a while (e.g. so "Fade Up & Stay On" actually stays on),
-    /// then returns control to the system automatically.
-    func holdManualControl(for seconds: TimeInterval) {
-        hardwareQueue.async { [weak self] in
-            guard let self = self else { return }
-            self.releaseWorkItem?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                self?.coreBrightness.endManualControl()
+        let restoredBrightness = onHardwareQueue { () -> Float? in
+            let original = animationStartingBrightness
+            if let original {
+                simulatedBrightness = original
+                switch hardwareBackend {
+                case .coreBrightness:
+                    if !coreBrightness.setBrightness(original) {
+                        logger.error("KeyboardBrightnessClient restore returned NO")
+                    }
+                case .ioKit:
+                    setIOKitBrightness(original)
+                case .unavailable:
+                    break
+                }
             }
-            self.releaseWorkItem = item
-            self.hardwareQueue.asyncAfter(deadline: .now() + seconds, execute: item)
+            animationStartingBrightness = nil
+            self.coreBrightness.endManualControl()
+            return original
+        }
+        if let restoredBrightness {
+            DispatchQueue.main.async { [weak self] in
+                self?.currentBrightness = restoredBrightness
+            }
         }
     }
 
@@ -222,8 +229,6 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
 
     deinit {
         onHardwareQueue {
-            self.releaseWorkItem?.cancel()
-            self.releaseWorkItem = nil
             self.coreBrightness.endManualControl()
             self.coreBrightness.close()
         }

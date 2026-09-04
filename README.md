@@ -1,115 +1,81 @@
-<p align="center">
-  <img src="Resources/AppIcon.iconset/icon_128x128@2x.png" width="128" height="128" alt="CodexWave app icon">
-</p>
+# CodexWave
 
-<h1 align="center">CodexWave</h1>
+CodexWave is a macOS menu-bar utility that watches supported local coding agents. It can signal process and turn events with the built-in MacBook keyboard backlight, an optional trackpad haptic, and an optional sound.
 
-<p align="center">
-  A native macOS signal studio for the moment your coding agent finishes.
-</p>
+It supports Codex, Pi, OMP, Claude Code, Antigravity, Grok, Cursor Agent, and OpenCode. Monitoring can be paused and individual agents can be disabled. The continuous running animation and ambient-light filter are optional and off by default.
 
-CodexWave watches supported local coding-agent processes and turns task state into a MacBook keyboard-backlight animation, an optional trackpad haptic, and an optional sound. It lives in the menu bar for quick control and includes a full Signal Studio window for monitoring and tuning the experience.
+## Requirements and limits
 
-The runtime has no analytics, account, advertising, or app-authored network client. Processing stays on the Mac. See [Privacy](PRIVACY.md) for the exact local data flow.
-
-> [!IMPORTANT]
-> Keyboard control uses the private, unsupported `KeyboardBrightnessClient` API from `CoreBrightness.framework`. CodexWave is intentionally unsandboxed, is not eligible for the Mac App Store, and may stop controlling the backlight after a macOS update. When hardware control is unavailable, the app says so and runs in preview-only mode.
-
-## Highlights
-
-- Watches Codex, Pi, OMP, Claude Code, Antigravity, Grok, Cursor Agent, and OpenCode processes.
-- Distinguishes running, completed, failed, approval, skipped, and ended states.
-- Includes Breathing, Single Pulse, Triple Pulse, Fade & Hold, and Signature Wave patterns.
-- Provides a compact menu-bar controller plus a resizable Signal Studio window.
-- Offers optional trackpad haptics, completion sound, quiet mode, Focus awareness, and Smart Light filtering.
-- Keeps a short local activity history containing agent or project labels, never prompt or assistant text.
-- Supports Open at Login through the macOS `SMAppService` API.
-- Offers an optional, reversible Codex notify hook for turn-level events inside a long-running REPL.
-
-## Requirements and support limits
-
-- macOS 13.0 or later.
+- macOS 14 or later.
+- Swift 5.9 or later and Xcode Command Line Tools for source builds.
 - A MacBook with a backlit built-in keyboard for physical light effects.
-- Swift 5.9 or later and Xcode Command Line Tools when building from source.
 
-The downloadable release is universal when produced by the notarized release workflow. Universal compilation does not guarantee identical hardware behavior: the CoreBrightness route is used on Apple silicon, while the Intel IOKit fallback is best effort and needs model-specific testing. External keyboards and per-key RGB are not supported; MacBook keyboard illumination is a single brightness zone.
+Release builds contain native Apple-silicon and Intel executables and declare macOS 14 as their minimum system version. Keyboard control uses the private, unsupported `KeyboardBrightnessClient` API from `CoreBrightness.framework`. CodexWave is unsandboxed, cannot be distributed through the Mac App Store, and may stop controlling the keyboard after a macOS update. Apple-silicon hardware uses CoreBrightness; the Intel fallback is best effort. External keyboards and per-key lighting are not supported. A universal binary establishes CPU compatibility, not keyboard-light compatibility; release candidates still need clean-machine testing on the Mac models and macOS versions being claimed.
 
-## Install a release
+## Accurate activity detection
 
-1. Open the repository's **Releases** page.
-2. Download `CodexWave-<version>-universal.zip` and its matching `.sha256` file.
-3. In Terminal, from the download directory, verify the archive:
+CodexWave never treats a bare interactive agent terminal or background service as active work because those processes can remain open indefinitely while idle. Process monitoring is limited to explicit one-shot runs such as `codex exec`, `claude -p` or `claude ultrareview`, `omp -p` or `omp commit`, `agy -p`, `grok -p`, `cursor-agent -p`, and `opencode run` or `opencode2 run`. Persistent automation transports—including Claude streaming input/daemons/attachments, OMP RPC/ACP, Antigravity streaming input/microphone/remote-control services, Grok agent servers/dashboards/wrapped processes, Cursor ACP/private workers, and interactive or wizard OpenCode runs—are ignored while they wait between turns. Pi uses lifecycle events for accurate interactive status. The optional Codex hook reports interactive turn completion even when its TUI remains open.
 
-   ```bash
-   shasum -a 256 -c CodexWave-<version>-universal.zip.sha256
-   ```
-
-4. Unzip the archive and move `CodexWave.app` to `/Applications`.
-5. Open CodexWave. Its keyboard icon appears in the menu bar.
-
-Only the versioned universal ZIP produced after Developer ID signing, Apple notarization, ticket stapling, Gatekeeper assessment, and checksum generation is a distribution artifact. `.build/CodexWave.app` is a local build unless those release steps completed.
-
-Open at Login may require approval in **System Settings → General → Login Items**. Keep the app in `/Applications` so its location remains stable.
-
-## Build locally
+## Build and install
 
 ```bash
-swift test
-./build-app.sh
-open .build/CodexWave.app
-```
-
-The default bundle is native-architecture and ad-hoc signed for local use. Gatekeeper trust on another Mac is not implied.
-
-Other local options:
-
-```bash
-./build-app.sh --universal
+swift test --jobs 2
 ./build-app.sh --install
 ```
 
-`--install` validates a staged copy, stops an existing CodexWave process, and replaces only `/Applications/CodexWave.app`. It does not turn an ad-hoc build into a public release.
-
-The Codex desktop Run action uses the project-local entrypoint:
+The default build targets the current architecture and is ad-hoc signed for local use. To build both Apple-silicon and Intel executables:
 
 ```bash
-./script/build_and_run.sh
+./build-app.sh --universal --install
+```
+
+To test the disk-image layout locally:
+
+```bash
+./build-app.sh --dmg
+```
+
+This writes `.build/CodexWave-<version>-local-unnotarized.dmg`. It is ad-hoc signed, is only for packaging checks, and must not be uploaded as a release.
+
+The project-local Codex run action uses:
+
+```bash
 ./script/build_and_run.sh --verify
 ```
 
-The script also supports `--debug`, `--logs`, and `--telemetry`.
+## Accurate Pi activity
 
-## Codex notify hook
+Pi keeps its terminal process open while waiting for the next prompt, so process presence is not treated as active work. Install the local integration from **Settings → Agents → Pi activity integration**. It uses Pi's `agent_start` and `agent_settled` lifecycle events, so Pi appears as running only during real agent work. Run `/reload` once in Pi sessions that were already open when the integration was installed or updated.
 
-Process-exit detection works without modifying Codex. For turn-level completion, approval, and failure signals inside a long-running Codex session, open **CodexWave Settings → Codex turn hook** and install the optional hook.
+The installer manages only `~/.pi/agent/extensions/codexwave.ts`. If an unrelated file already exists at that path, CodexWave leaves it unchanged.
 
-The installer updates `~/.codex/config.toml`. If another `notify` command exists, CodexWave asks before replacing it and saves the previous notify assignment as `~/.codex/config.toml.codexwave-backup` with private permissions. Removing the hook from Settings merges that assignment back into the current configuration when available.
+## Optional Codex hook
 
-The bundled helper is local and metadata-only:
+Process monitoring works without changing Codex. The optional legacy notify hook reports interactive turn completion while a Codex process stays open; the current Codex notify interface does not report approval or failure outcomes. Install or remove it from **Settings → Agents → Codex turn hook**.
 
-- It accepts only a recognized event type and, when present, the final project-folder name.
-- It discards prompt text, assistant text, and absolute working paths before writing anything.
-- It writes a unique, mode-`0600` handoff file under `~/Library/Application Support/CodexWave`.
-- The app consumes and deletes that file; stale handoff files are removed on launch.
-- No hook data is sent over the network.
+The installer updates `~/.codex/config.toml`. If another root-level `notify` command exists, CodexWave asks before replacing it and stores only that previous assignment in `~/.codex/config.toml.codexwave-backup`. Removing the hook merges the saved assignment back without replacing the rest of the configuration.
 
-Before deleting the app, use **Remove Hook** or **Remove and Restore Previous Hook** in Settings. If the app was already removed, inspect `~/.codex/config.toml.codexwave-backup` and manually merge its saved notify assignment into the current configuration rather than overwriting the whole file.
+The bundled helper accepts a recognized event type and, when available, a process ID and the final project-folder name. It discards prompt text, assistant text, and absolute paths. Handoff files use mode `0600` under `~/Library/Application Support/CodexWave` and are deleted after the app reads them. While a Pi turn is active, one metadata-only state file remains there so an app restart can restore the correct status; restoration requires the same PID and process-birth identity, and the file is removed when Pi settles.
 
-## How process detection works
+## Installing a release
 
-CodexWave samples the local process table every two seconds on a utility queue. It matches supported standalone executables and common `node`, `bun`, `npx`, `pnpm`, `yarn`, `deno`, or Python wrappers. Processes inside another `.app/Contents` bundle and CodexWave itself are ignored. Commands shorter than the polling interval can be missed; the optional Codex hook closes that gap for supported Codex events.
+No GitHub release is published yet. When a release is available, users with read access to this private repository can install it as follows:
 
-## Uninstall
+1. Download `CodexWave-X.Y.Z-universal.dmg` and `CodexWave-X.Y.Z-universal.dmg.sha256` from the matching GitHub release.
+2. Keep both files in the same folder and verify the download:
 
-1. Remove the Codex hook from Settings, if installed.
-2. Turn off Open at Login.
-3. Quit CodexWave.
-4. Move `/Applications/CodexWave.app` to the Trash.
-5. Optionally remove CodexWave's preferences and `~/Library/Application Support/CodexWave` data.
+   ```bash
+   shasum -a 256 -c CodexWave-X.Y.Z-universal.dmg.sha256
+   ```
 
-## Create a signed release
+3. Open the DMG and drag `CodexWave.app` to the `Applications` shortcut.
+4. Launch CodexWave from Applications.
 
-Release credentials belong in the login keychain and environment, never in the repository.
+The repository remains private, so GitHub requires an authenticated account with repository read access before it will show or download release assets.
+
+## Distribution
+
+A distributable binary must be signed with a Developer ID Application certificate and notarized by Apple. Local ad-hoc builds and DMGs are not release artifacts.
 
 ```bash
 export CODEXWAVE_SIGN_IDENTITY='Developer ID Application: …'
@@ -117,21 +83,14 @@ export CODEXWAVE_NOTARY_PROFILE='codexwave-notary'
 ./build-app.sh --notarize
 ```
 
-`--notarize` always builds both architectures. It fails if either setting is missing, if the signature is not a Developer ID Application signature, if hardened runtime or secure timestamps are absent, if Apple does not return `Accepted`, or if staple/Gatekeeper validation fails. Only then does it create:
+The notarization path builds a universal app, signs the helper and app with Developer ID, creates and signs the outermost DMG, submits that DMG to Apple, staples the accepted ticket, and runs integrity, signature, architecture, minimum-system-version, mounted-content, and Gatekeeper checks. Only after those checks pass does it write `dist/CodexWave-<version>-universal.dmg` and its `.sha256` file. Before publication, the GitHub workflow installs that exact payload into `/Applications`, exercises the bundled helper, and launches the app on macOS 14 Apple silicon plus macOS 15 Apple silicon and Intel. It does not emit a release ZIP.
 
-```text
-dist/CodexWave-<version>-universal.zip
-dist/CodexWave-<version>-universal.zip.sha256
-```
+GitHub's version-like tag trigger is followed by an exact `vX.Y.Z` validation whose version must match `CFBundleShortVersionString`. The tagged commit must be reachable from `main`, and protected release tags cannot be moved or deleted. The signed release workflow also requires the maintainer credentials documented in [CONTRIBUTING.md](CONTRIBUTING.md). Creating the workflow and packaging path does not by itself mean a release has been published.
 
-Add `--install` to replace the local `/Applications/CodexWave.app` only after all release validations succeed.
+## Local data and removal
 
-## Project policy
+CodexWave has no account, analytics SDK, advertising SDK, crash-reporting SDK, or app-authored network client. It stores preferences and the three recent event records shown in the menu, containing a timestamp, source, result, and short agent or project label. See [PRIVACY.md](PRIVACY.md) for the complete data flow.
 
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Privacy](PRIVACY.md)
-- [Changelog](CHANGELOG.md)
-- [MIT license](LICENSE)
+Before deleting the app, remove the Pi integration and optional Codex hook from Settings, then turn off Open at Login. Quit CodexWave and move `/Applications/CodexWave.app` to the Trash.
 
-Codex, Claude, Cursor, Grok, OpenCode, and the other product names referenced here belong to their respective owners. CodexWave is an independent project and is not affiliated with or endorsed by those owners.
+Development notes are in [CONTRIBUTING.md](CONTRIBUTING.md). Security reports follow [SECURITY.md](SECURITY.md). The source is available under the [MIT License](LICENSE).

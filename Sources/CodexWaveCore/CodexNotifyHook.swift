@@ -36,6 +36,7 @@ public enum CodexNotifyHook {
     public static let pingName = "com.codexwave.CodexWave.notify"
     public static let legacyPayloadFileName = "last-notify.json"
     public static let payloadFilePrefix = "notify-"
+    public static let activeStateFilePrefix = "active-"
     public static let backupFileName = "config.toml.codexwave-backup"
     private static let marker = "# CodexWave — local completion signal hook"
 
@@ -72,25 +73,53 @@ public enum CodexNotifyHook {
         return applicationSupportDirectory.appendingPathComponent(fileName)
     }
 
+    public static func activeStateURL(agent: WatchedAgent, processID: Int32) -> URL? {
+        guard agent.usesLifecycleSignals, processID > 0 else { return nil }
+        return applicationSupportDirectory
+            .appendingPathComponent("\(activeStateFilePrefix)\(agent.rawValue)-\(processID).json")
+    }
+
+    public static func isActiveStateFileName(_ fileName: String) -> Bool {
+        fileName == URL(fileURLWithPath: fileName).lastPathComponent
+            && fileName.hasPrefix(activeStateFilePrefix)
+            && fileName.hasSuffix(".json")
+    }
+
     /// Keep hook IPC metadata-only. Assistant text and absolute working paths
     /// never need to cross the process boundary or land on disk.
     public static func sanitizedPayloadData(from json: String) -> Data? {
         guard let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = (object["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !type.isEmpty,
-              SignalKind.fromNotifyType(type) != nil else {
+              let event = CodexNotifyEvent.parse(object: object) else {
             return nil
         }
 
-        var sanitized: [String: String] = ["type": type]
-        if let cwd = object["cwd"] as? String {
-            let project = URL(fileURLWithPath: cwd).lastPathComponent
-            if !project.isEmpty {
-                sanitized["project"] = String(project.prefix(80))
-            }
+        var sanitized: [String: Any] = ["type": event.type]
+        if event.agent != .codex || object["agent"] != nil {
+            sanitized["agent"] = event.agent.rawValue
+        }
+        if let processID = event.processID {
+            sanitized["pid"] = Int(processID)
+        }
+        if let project = event.project {
+            sanitized["project"] = project
         }
         return try? JSONSerialization.data(withJSONObject: sanitized, options: [.sortedKeys])
+    }
+
+    /// The helper adds a process-birth identifier itself rather than trusting
+    /// lifecycle JSON supplied by another local process.
+    public static func lifecycleStatePayloadData(
+        from sanitizedPayload: Data,
+        processStartIdentifier: UInt64
+    ) -> Data? {
+        guard processStartIdentifier > 0,
+              processStartIdentifier <= UInt64(Int64.max),
+              var object = try? JSONSerialization.jsonObject(with: sanitizedPayload) as? [String: Any] else {
+            return nil
+        }
+        object["process_start_usec"] = Int64(processStartIdentifier)
+        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     public static func status(configText: String?) -> HookInstallStatus {

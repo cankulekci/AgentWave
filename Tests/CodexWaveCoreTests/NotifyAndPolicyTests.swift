@@ -16,7 +16,29 @@ final class NotifyAndPolicyTests: XCTestCase {
         XCTAssertEqual(SignalKind.fromNotifyType("approval-requested"), .approval)
         XCTAssertEqual(SignalKind.fromNotifyType("agent-turn-failed"), .failure)
         XCTAssertEqual(SignalKind.fromNotifyType("weird-error-thing"), .failure)
+        XCTAssertEqual(SignalKind.fromNotifyType("codexwave-agent-start"), .running)
+        XCTAssertEqual(SignalKind.fromNotifyType("codexwave-agent-settled"), .ended)
+        XCTAssertEqual(SignalKind.fromNotifyType("codexwave-session-shutdown"), .ended)
         XCTAssertNil(SignalKind.fromNotifyType("unknown"))
+    }
+
+    func testParsesPiLifecycleMetadata() {
+        let event = CodexNotifyEvent.parse(json: """
+        {"type":"codexwave-agent-start","agent":"pi","pid":4242,"cwd":"/Users/me/private/project"}
+        """)
+
+        XCTAssertEqual(event?.agent, .pi)
+        XCTAssertEqual(event?.processID, 4242)
+        XCTAssertEqual(event?.project, "project")
+        XCTAssertEqual(event?.kind, .running)
+        XCTAssertEqual(event?.summary, "Pi · project")
+        XCTAssertEqual(event?.isLifecycleSignal, true)
+    }
+
+    func testRejectsPiLifecycleWithoutProcessID() {
+        XCTAssertNil(CodexNotifyEvent.parse(json: """
+        {"type":"codexwave-agent-start","agent":"pi","cwd":"/Users/me/project"}
+        """))
     }
 
     func testRejectsEmptyJSON() {
@@ -24,16 +46,55 @@ final class NotifyAndPolicyTests: XCTestCase {
         XCTAssertNil(CodexNotifyEvent.parse(json: "not json"))
     }
 
-    func testHistoryCapsAtFifty() {
-        let records = (0..<60).map { i in
+    func testHistoryMatchesTheThreeVisibleRecentRecords() {
+        let records = (0..<8).map { i in
             CompletionRecord(kind: .success, source: .process, detail: "\(i)")
         }
         var history: [CompletionRecord] = []
         for record in records {
             history = CompletionHistory.appending(record, to: history)
         }
-        XCTAssertEqual(history.count, 50)
-        XCTAssertEqual(history.first?.detail, "59")
+        XCTAssertEqual(history.count, 3)
+        XCTAssertEqual(history.first?.detail, "7")
+    }
+
+    func testPersistedNotificationSanitizerIsVersionedAndScrubsLegacyDetails() {
+        let pi = CompletionRecord(kind: .success, source: .notify, detail: "Pi · codexwave")
+        let codex = CompletionRecord(kind: .success, source: .notify, detail: "Codex notification")
+        let legacy = CompletionRecord(
+            kind: .success,
+            source: .notify,
+            detail: "assistant response that must not remain in history"
+        )
+
+        XCTAssertEqual(
+            CompletionHistory.sanitizingPersistedNotification(
+                pi,
+                schemaVersion: CompletionHistory.persistenceSchemaVersion
+            ),
+            pi
+        )
+        XCTAssertEqual(
+            CompletionHistory.sanitizingPersistedNotification(
+                codex,
+                schemaVersion: CompletionHistory.persistenceSchemaVersion
+            ),
+            codex
+        )
+        XCTAssertEqual(
+            CompletionHistory.sanitizingPersistedNotification(
+                legacy,
+                schemaVersion: CompletionHistory.persistenceSchemaVersion
+            ).detail,
+            "Agent notification"
+        )
+        XCTAssertEqual(
+            CompletionHistory.sanitizingPersistedNotification(
+                pi,
+                schemaVersion: nil
+            ).detail,
+            "Agent notification"
+        )
     }
 
     func testDebounceIgnoresProcessExitAfterNotify() {
@@ -43,17 +104,15 @@ final class NotifyAndPolicyTests: XCTestCase {
         XCTAssertFalse(CompletionDebounce.shouldIgnoreProcessExit(lastNotify: nil, now: Date()))
     }
 
-    func testQuietMuteAndFocus() {
-        let future = Date().addingTimeInterval(60)
-        XCTAssertTrue(QuietPolicy.silenceHapticsAndSound(muteUntil: future, respectFocus: false, focusActive: false))
-        XCTAssertTrue(QuietPolicy.silenceHapticsAndSound(muteUntil: nil, respectFocus: true, focusActive: true))
-        XCTAssertFalse(QuietPolicy.silenceHapticsAndSound(muteUntil: nil, respectFocus: true, focusActive: false))
-        XCTAssertFalse(QuietPolicy.silenceHapticsAndSound(muteUntil: nil, respectFocus: false, focusActive: true))
+    func testFocusSilencesFeedbackOnlyWhenRespected() {
+        XCTAssertTrue(FeedbackPolicy.silenceHapticsAndSound(respectFocus: true, focusActive: true))
+        XCTAssertFalse(FeedbackPolicy.silenceHapticsAndSound(respectFocus: true, focusActive: false))
+        XCTAssertFalse(FeedbackPolicy.silenceHapticsAndSound(respectFocus: false, focusActive: true))
     }
 
-    func testMutedIntensityIsCapped() {
-        XCTAssertEqual(QuietPolicy.effectiveIntensity(base: 1, silenced: true), 0.55, accuracy: 0.001)
-        XCTAssertEqual(QuietPolicy.effectiveIntensity(base: 1, silenced: false), 1, accuracy: 0.001)
+    func testSilencedIntensityIsCapped() {
+        XCTAssertEqual(FeedbackPolicy.effectiveIntensity(base: 1, silenced: true), 0.55, accuracy: 0.001)
+        XCTAssertEqual(FeedbackPolicy.effectiveIntensity(base: 1, silenced: false), 1, accuracy: 0.001)
         XCTAssertEqual(IntensitySetting.clamp(0.01), IntensitySetting.minimum)
     }
 
@@ -229,5 +288,22 @@ final class NotifyAndPolicyTests: XCTestCase {
         XCTAssertTrue(text.contains("project"))
         XCTAssertFalse(text.contains("private answer"))
         XCTAssertFalse(text.contains("/Users/me"))
+    }
+
+    func testSanitizedPiPayloadKeepsOnlyLifecycleMetadata() throws {
+        let raw = """
+        {"type":"codexwave-agent-start","agent":"pi","pid":4242,"cwd":"/Users/me/private/project","prompt":"secret"}
+        """
+        let data = try XCTUnwrap(CodexNotifyHook.sanitizedPayloadData(from: raw))
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+
+        XCTAssertEqual(object["type"] as? String, "codexwave-agent-start")
+        XCTAssertEqual(object["agent"] as? String, "pi")
+        XCTAssertEqual((object["pid"] as? NSNumber)?.intValue, 4242)
+        XCTAssertEqual(object["project"] as? String, "project")
+        XCTAssertNil(object["prompt"])
+        XCTAssertNil(object["cwd"])
     }
 }

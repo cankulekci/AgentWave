@@ -4,7 +4,6 @@ import CodexWaveCore
 
 struct MenuPopoverView: View {
     @ObservedObject private var state: AppState
-    @Environment(\.openWindow) private var openWindow
 
     init(state: AppState) {
         self.state = state
@@ -12,196 +11,131 @@ struct MenuPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header
+            HStack {
+                Text(state.statusMessage)
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer()
+            }
 
             if !state.backlight.isAvailable {
-                Label("Hardware control unavailable — preview only", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                Text("Keyboard backlight unavailable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            KeyboardSignalPreview(state: state, compact: true)
-
-            controls
-
-            Divider()
-
-            recentActivity
-
-            Divider()
-
-            footer
-        }
-        .padding(14)
-        .frame(width: 360)
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("CodexWave")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(state.statusMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-            StatusPill(
-                title: statusTitle,
-                systemImage: statusSymbol,
-                color: statusColor
-            )
-        }
-    }
-
-    private var controls: some View {
-        VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Picker("Signal", selection: $state.selectedPattern) {
+                Picker("Pattern", selection: $state.selectedPattern) {
                     ForEach(AnimationPattern.allCases) { pattern in
-                        Label(pattern.displayName, systemImage: pattern.symbolName).tag(pattern)
+                        Text(pattern.displayName).tag(pattern)
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
 
-                Button {
+                Button("Test") {
                     state.testAnimation()
-                } label: {
-                    Label("Test", systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent)
-                .help("Play the selected signal now. Smart Light is ignored for previews.")
+                .help("Plays the selected pattern now. The ambient light filter is ignored.")
             }
 
-            HStack(spacing: 10) {
+            HStack {
                 Text("Intensity")
-                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Slider(
                     value: $state.intensity,
                     in: IntensitySetting.minimum...IntensitySetting.maximum,
                     step: 0.05
-                ) {
-                    Text("Signal intensity")
-                }
+                )
+                .accessibilityLabel("Intensity")
                 .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
                 Text("\(Int((state.intensity * 100).rounded()))%")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 34, alignment: .trailing)
+                    .frame(width: 36, alignment: .trailing)
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    state.toggleWatching()
-                } label: {
-                    Label(state.isWatching ? "Pause" : "Resume",
-                          systemImage: state.isWatching ? "pause.fill" : "play.fill")
-                }
-
-                Button {
-                    state.isMutedNow ? state.clearMute() : state.muteForFifteenMinutes()
-                } label: {
-                    Label(state.isMutedNow ? "End Quiet" : "Quiet 15 min",
-                          systemImage: state.isMutedNow ? "speaker.wave.2" : "speaker.slash")
-                }
-
-                Spacer()
+            Button(state.isWatching ? "Pause" : "Resume") {
+                state.toggleWatching()
             }
             .controlSize(.small)
-        }
-    }
 
-    private var recentActivity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("RECENT SIGNALS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("metadata only")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+            Divider()
+
+            Text("Activity")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if state.isAgentRunning {
+                ActiveSessionRow(
+                    summary: state.activeAgentSummary,
+                    elapsedText: state.elapsedText
+                )
             }
 
-            if state.recent.isEmpty {
-                Text("No completion signals yet.")
-                    .font(.system(size: 11))
+            if state.recent.isEmpty, !state.isAgentRunning {
+                Text("None yet.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
             } else {
-                ForEach(state.recent.prefix(3)) { record in
+                ForEach(state.recent.prefix(state.isAgentRunning ? 2 : 3)) { record in
                     CompletionRow(record: record, compact: true)
                 }
             }
-        }
-    }
 
-    private var footer: some View {
-        HStack(spacing: 8) {
-            Button {
-                openWindow(id: "signal-studio")
-                NSApp.activate(ignoringOtherApps: true)
-            } label: {
-                Label("Open Signal Studio", systemImage: "waveform.path.ecg.rectangle")
-            }
+            Divider()
 
-            Spacer()
-
-            if #available(macOS 14.0, *) {
-                SettingsLink {
-                    Image(systemName: "gearshape")
+            HStack {
+                if #available(macOS 14.0, *) {
+                    SettingsLink {
+                        Text("Settings")
+                    }
+                } else {
+                    Button("Settings") {
+                        NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                    }
                 }
-                .help("Settings")
-                .accessibilityLabel("Open Settings")
-            } else {
-                Button {
-                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                } label: {
-                    Image(systemName: "gearshape")
+                Spacer()
+                Button("Quit") {
+                    NSApp.terminate(nil)
                 }
-                .help("Settings")
-                .accessibilityLabel("Open Settings")
             }
-
-            Button {
-                NSApp.terminate(nil)
-            } label: {
-                Image(systemName: "power")
-            }
-            .help("Quit CodexWave")
-            .accessibilityLabel("Quit CodexWave")
+            .controlSize(.small)
         }
-        .controlSize(.small)
+        .padding(14)
+        .frame(width: 320)
     }
+}
 
-    private var statusTitle: String {
-        if !state.isWatching { return "Paused" }
-        if state.isMutedNow { return "Quiet" }
-        if state.isCodexRunning { return "Running" }
-        if let kind = state.lastKind { return kind.title }
-        return "Watching"
-    }
+private struct ActiveSessionRow: View {
+    let summary: String
+    let elapsedText: String
 
-    private var statusSymbol: String {
-        if !state.isWatching { return "pause.fill" }
-        if state.isMutedNow { return "speaker.slash.fill" }
-        return SignalVisuals.symbol(for: state.lastKind)
-    }
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: SignalVisuals.symbol(for: .running))
+                .foregroundStyle(SignalVisuals.color(for: .running))
+                .frame(width: 15)
 
-    private var statusColor: Color {
-        if !state.isWatching { return .secondary }
-        if state.isMutedNow { return .purple }
-        return SignalVisuals.color(for: state.lastKind)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Running")
+                        .font(.caption.weight(.semibold))
+                    Text("Live")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(elapsedText.isEmpty ? "Now" : elapsedText)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

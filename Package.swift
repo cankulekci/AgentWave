@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "CodexWave",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v14)
     ],
     products: [
         .executable(name: "CodexWave", targets: ["CodexWave"]),

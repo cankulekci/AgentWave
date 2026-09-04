@@ -22,24 +22,31 @@ Reports are handled on a best-effort basis. No response or remediation deadline 
 
 CodexWave is a local, unsandboxed menu-bar app because keyboard control depends on a private macOS framework. That choice is disclosed and is not equivalent to a sandboxed Mac App Store security model.
 
-The app reads local process metadata to recognize supported agents, can change built-in keyboard brightness, can query Focus and ambient-light state, and can update `~/.codex/config.toml` when the user explicitly installs the optional hook. It does not require administrator privileges and should never ask for a signing certificate, notary credential, API key, or account password.
+The app reads local process metadata to recognize supported agents, can change built-in keyboard brightness, can query Focus and ambient-light state, can manage the exact `~/.pi/agent/extensions/codexwave.ts` file when the user installs the Pi integration, and can update `~/.codex/config.toml` when the user installs the optional Codex hook. It does not require administrator privileges and should never ask for a signing certificate, notary credential, API key, or account password.
 
-The optional hook accepts only recognized event metadata, writes private short-lived handoff files, and keeps a private backup before replacing an existing Codex notify configuration. A vulnerability that leaks prompt or assistant content, persists raw command lines, bypasses hook confirmation, or allows an untrusted path to escape the application-support directory is in scope.
+The local integrations accept only recognized event metadata and write private handoff files. The Pi installer refuses to replace or remove an unrelated file at its managed path. The Codex hook keeps a private backup before replacing an existing notify configuration. A vulnerability that leaks prompt or assistant content, persists raw command lines, overwrites an unmanaged integration, bypasses hook confirmation, or allows an untrusted path to escape the application-support directory is in scope.
 
 ## Verifying a downloaded release
 
-Download the ZIP and matching `.sha256` file from the same GitHub release, then run:
+Download the DMG and matching `.sha256` file from the same GitHub release, then run:
 
 ```bash
-shasum -a 256 -c CodexWave-<version>-universal.zip.sha256
+shasum -a 256 -c CodexWave-X.Y.Z-universal.dmg.sha256
 ```
 
-After extracting the app, macOS users can also inspect it with:
+Inspect the outermost release container before opening it:
 
 ```bash
-codesign --verify --strict --all-architectures --verbose=2 CodexWave.app
-spctl --assess --type execute --verbose=2 CodexWave.app
-xcrun stapler validate CodexWave.app
+codesign --verify --strict --verbose=2 CodexWave-X.Y.Z-universal.dmg
+xcrun stapler validate CodexWave-X.Y.Z-universal.dmg
+spctl --assess --type open --context context:primary-signature --verbose=2 CodexWave-X.Y.Z-universal.dmg
 ```
 
-A source build with an ad-hoc signature is valid for local development but is not an official distributable release.
+After dragging the app to Applications, its nested signatures can be checked with:
+
+```bash
+codesign --verify --deep --strict --all-architectures --verbose=2 /Applications/CodexWave.app
+spctl --assess --type execute --verbose=2 /Applications/CodexWave.app
+```
+
+A source build or local packaging-test DMG with an ad-hoc signature is valid only for local development and is not an official distributable release.

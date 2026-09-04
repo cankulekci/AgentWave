@@ -4,7 +4,7 @@ Thanks for improving CodexWave. Small, focused pull requests with reproducible e
 
 ## Development setup
 
-You need macOS 13 or later, Swift 5.9 or later, and Xcode Command Line Tools.
+You need macOS 14 or later, Swift 5.9 or later, and Xcode Command Line Tools.
 
 ```bash
 cd codexwave
@@ -35,26 +35,47 @@ swift build --configuration release --jobs 2
 ./build-app.sh
 codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
 codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
+./build-app.sh --dmg
 ```
 
-A pull request should explain the user-visible result, list the validation performed, and call out anything that could not be verified on the contributor's hardware.
+`./build-app.sh --dmg` creates `.build/CodexWave-<version>-local-unnotarized.dmg` and validates the universal disk-image layout. That artifact remains ad-hoc signed and must not be published. A pull request should explain the user-visible result, list the validation performed, and call out anything that could not be verified on the contributor's hardware.
 
 ## Product guardrails
 
 - Keep runtime behavior local unless a separate proposal clearly explains the data flow and obtains project approval.
 - Never persist prompt text, assistant text, absolute working paths, or raw agent command lines.
 - Keep the hook removable and preserve an existing Codex notify configuration before replacement.
+- Treat long-lived interactive agents as active only when a supported lifecycle signal proves work is in progress.
 - Treat private CoreBrightness behavior as unsupported and fall back honestly when hardware access is unavailable.
 - Do not claim hardware compatibility from compilation alone; name the Mac model and macOS version used for a hardware test.
 - Keep signing certificates, private keys, notary profiles, and generated release archives out of Git.
 - Do not weaken hardened runtime or add entitlements without a concrete, documented need.
-- Keep menu-bar actions compact and preserve keyboard and standard macOS window behavior in Signal Studio and Settings.
+- Keep menu-bar actions compact and use standard macOS controls in the menu and Settings.
 
 ## Signing and releases
 
-Contributors do not need a Developer ID identity. Local builds are ad-hoc signed. Maintainers create public binaries with `./build-app.sh --notarize`; release credentials remain in the maintainer's keychain and environment.
+Contributors do not need a Developer ID identity. Without `CODEXWAVE_SIGN_IDENTITY`, local builds and `./build-app.sh --dmg` are ad-hoc signed and are not distributable release artifacts. Supplying an identity without `--notarize` still produces a local-only, non-notarized build.
 
-Do not upload or publish a locally signed `.build/CodexWave.app` as an official release.
+Maintainers create a distributable artifact with `./build-app.sh --notarize`. That path requires a Developer ID Application identity and a validated `notarytool` keychain profile. It produces only these release assets:
+
+- `dist/CodexWave-<version>-universal.dmg`
+- `dist/CodexWave-<version>-universal.dmg.sha256`
+
+The DMG contains native Apple-silicon and Intel executables and declares macOS 14 or later. That does not prove keyboard-light control on every MacBook: the feature depends on the model, macOS behavior, and the private CoreBrightness interface. Test the downloaded, quarantined release on clean machines before making a hardware-compatibility claim.
+
+Ordinary CI launches native builds on `macos-14` and `macos-15` Apple-silicon runners plus the `macos-15-intel` runner. The release workflow goes further by installing the exact notarized DMG payload in `/Applications`, exercising its helper, applying quarantine metadata for Gatekeeper assessment, and launching it on all three runners before publication. These are software launch checks, not physical MacBook keyboard-light tests.
+
+GitHub watches version-like tags, then the release workflow rejects anything outside the exact `vX.Y.Z` form or with a version that differs from `CFBundleShortVersionString` in `Resources/Info.plist`. Release tags must come from `main`; active GitHub rulesets restrict creation to the maintainer and prevent updates or deletion. The `release-signing` GitHub environment requires these five secrets:
+
+- `MACOS_CERTIFICATE_P12_BASE64`
+- `MACOS_CERTIFICATE_PASSWORD`
+- `APPLE_API_KEY_P8_BASE64`
+- `APPLE_API_KEY_ID`
+- `APPLE_API_ISSUER_ID`
+
+The workflow imports the signing material into a temporary keychain, builds and notarizes the DMG, verifies the final asset and checksum, and then creates the GitHub release. The remote tag is dereferenced and compared with the built commit again immediately before publication. No release exists until that tag workflow completes successfully. Because the repository is private, only authenticated users with repository read access can view or download its releases.
+
+Do not upload or publish a locally signed `.build/CodexWave.app` or `*-local-unnotarized.dmg` as an official release. Keep certificates, API keys, passwords, notary profiles, and decoded signing material out of commits and release assets.
 
 ## Issues and security
 

@@ -95,7 +95,8 @@
         dispatch_once(&onceToken, ^{
             argumentReaders = [NSSet setWithArray:@[
                 @"node", @"nodejs", @"bun", @"deno", @"npx", @"pnpm", @"yarn",
-                @"python", @"python3", @"cursor"
+                @"python", @"python3", @"cursor", @"codex", @"omp", @"claude",
+                @"agy", @"antigravity", @"grok", @"cursor-agent", @"opencode", @"opencode2"
             ]];
         });
 

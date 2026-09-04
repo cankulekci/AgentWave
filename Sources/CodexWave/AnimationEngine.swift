@@ -2,31 +2,25 @@ import Foundation
 import CodexWaveCore
 
 enum AnimationPattern: String, CaseIterable, Identifiable {
-    case breathing = "Breathing"
     case singlePulse = "Single Pulse"
     case severalPulses = "Several Short Pulses"
-    case fadeUpStay = "Fade Up & Stay On"
-    case customPattern = "Custom Pattern"
+    case wave = "Custom Pattern"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .breathing: return "Breathing"
         case .singlePulse: return "Single Pulse"
         case .severalPulses: return "Triple Pulse"
-        case .fadeUpStay: return "Fade & Hold · 60s"
-        case .customPattern: return "Signature Wave"
+        case .wave: return "Wave"
         }
     }
 
     var symbolName: String {
         switch self {
-        case .breathing: return "waveform.path"
         case .singlePulse: return "circle.dotted"
         case .severalPulses: return "ellipsis"
-        case .fadeUpStay: return "sun.max"
-        case .customPattern: return "waveform.path.ecg"
+        case .wave: return "waveform.path.ecg"
         }
     }
 
@@ -37,7 +31,7 @@ enum AnimationPattern: String, CaseIterable, Identifiable {
         case .failure:
             return .severalPulses
         case .approval:
-            return .fadeUpStay
+            return .wave
         }
     }
 }
@@ -45,9 +39,8 @@ enum AnimationPattern: String, CaseIterable, Identifiable {
 @MainActor
 final class AnimationEngine {
     private static let framesPerSecond: Double = 30
-    private static let stayOnHold: TimeInterval = 60
-    private static let breathFloor: Float = 0.12
-    private static let pulseFloor: Float = 0.08
+    private static let darkFloor: Float = 0.015
+    private static let restoreDuration: TimeInterval = 0.85
     private static let gamma: Float = 2.2
 
     private let clock = ContinuousClock()
@@ -61,7 +54,7 @@ final class AnimationEngine {
     var onPlayFinished: (() -> Void)?
 
     private var peak: Float {
-        let floor = Self.breathFloor
+        let floor = Self.darkFloor
         return floor + (1 - floor) * IntensitySetting.clamp(intensity)
     }
 
@@ -75,9 +68,9 @@ final class AnimationEngine {
         controller?.endAnimation()
     }
 
-    func playLoopingBreath(intensity: Float) {
+    func playLoopingWave(intensity: Float) {
         play(
-            .breathing,
+            .wave,
             hapticDuration: 0,
             hapticInterval: 0.07,
             intensity: intensity,
@@ -106,8 +99,7 @@ final class AnimationEngine {
             TrackpadHaptics.shared.stop()
         }
 
-        controller?.beginAnimation()
-        let base = controller?.getBrightness() ?? 0
+        let base = controller?.beginAnimation() ?? 0
 
         task = Task { [weak self] in
             guard let self = self else { return }
@@ -121,16 +113,12 @@ final class AnimationEngine {
             do {
                 if looping {
                     while gen == self.playGeneration {
-                        try await self.breathing(cycles: 1, slow: true)
+                        try await self.wave(duration: 8.0)
                     }
                 } else {
                     try await self.runAnimation(pattern: pattern, basePWM: base)
                     if gen == self.playGeneration {
-                        if pattern == .fadeUpStay {
-                            controller.holdManualControl(for: Self.stayOnHold)
-                        } else {
-                            controller.endAnimation()
-                        }
+                        controller.endAnimation()
                         self.isAnimating = false
                         self.isLooping = false
                         self.onPlayFinished?()
@@ -156,70 +144,67 @@ final class AnimationEngine {
         let base = perceived(fromPWM: basePWM)
 
         switch pattern {
-        case .breathing:
-            try await breathing(cycles: 2, slow: false)
         case .singlePulse:
-            try await bloom(returnTo: base)
+            try await bloom(
+                returnTo: base,
+                rise: 0.22,
+                peakHold: 0.38,
+                fall: 0.95
+            )
         case .severalPulses:
             for i in 0..<3 {
                 try Task.checkCancellation()
-                try await bloom(returnTo: Self.pulseFloor, prep: i == 0)
+                try await bloom(
+                    returnTo: Self.darkFloor,
+                    prep: i == 0,
+                    rise: 0.16,
+                    peakHold: 0.22,
+                    fall: 0.62
+                )
                 if i < 2 {
-                    try await hold(0.11)
+                    try await hold(0.20)
                 }
             }
-        case .fadeUpStay:
-            try await fadePerceived(to: 0, duration: 0.22, easing: Self.easeInCubic)
-            try await hold(0.16)
-            try await fadePerceived(to: peak, duration: 1.35, easing: Self.easeOutQuart)
-        case .customPattern:
-            try await signatureWave()
+        case .wave:
+            try await wave(duration: 5.4)
         }
 
-        if pattern != .fadeUpStay {
-            try await fadePWM(to: basePWM, duration: 0.40, easing: Self.easeInOutSine)
-        }
+        try await fadePWM(to: basePWM, duration: Self.restoreDuration, easing: Self.easeInOutSine)
     }
 
-    private func bloom(returnTo target: Float, prep: Bool = true) async throws {
+    private func bloom(
+        returnTo target: Float,
+        prep: Bool = true,
+        rise: TimeInterval,
+        peakHold: TimeInterval,
+        fall: TimeInterval
+    ) async throws {
         let current = currentPerceived()
         if prep, current > 0.28 {
-            try await fadePerceived(to: Self.pulseFloor, duration: 0.18, easing: Self.easeInOutSine)
+            try await fadePerceived(to: Self.darkFloor, duration: 0.34, easing: Self.easeInOutSine)
         }
-        try await fadePerceived(to: peak, duration: 0.10, easing: Self.easeOutCubic)
-        try await hold(0.06)
-        try await fadePerceived(to: min(max(target, Self.pulseFloor), peak), duration: 0.48, easing: Self.easeInOutSine)
+        try await fadePerceived(to: peak, duration: rise, easing: Self.easeOutCubic)
+        try await hold(peakHold)
+        try await fadePerceived(
+            to: min(max(target, Self.darkFloor), peak),
+            duration: fall,
+            easing: Self.easeInOutSine
+        )
     }
 
-    private func breathing(cycles: Int, slow: Bool) async throws {
-        let inhale: TimeInterval = slow ? 2.1 : 1.25
-        let exhale: TimeInterval = slow ? 2.8 : 1.70
-        let peakHold: TimeInterval = slow ? 0.28 : 0.18
-        let troughHold: TimeInterval = slow ? 0.45 : 0.22
-
-        for _ in 0..<cycles {
-            try Task.checkCancellation()
-            try await fadePerceived(to: Self.breathFloor, duration: slow ? 0.35 : 0.22, easing: Self.easeInOutSine)
-            try await fadePerceived(to: peak, duration: inhale, easing: Self.easeInOutSine)
-            try await hold(peakHold)
-            try await fadePerceived(to: Self.breathFloor, duration: exhale, easing: Self.easeInOutSine)
-            try await hold(troughHold)
-        }
-    }
-
-    private func signatureWave() async throws {
-        try await fadePerceived(to: Self.breathFloor, duration: 0.16, easing: Self.easeInOutSine)
-        let duration: TimeInterval = 2.4
+    private func wave(duration: TimeInterval) async throws {
+        try await fadePerceived(to: Self.darkFloor, duration: 0.38, easing: Self.easeInOutSine)
         let steps = max(1, Int(duration * Self.framesPerSecond))
         let t0 = clock.now
         for i in 0...steps {
             try Task.checkCancellation()
             let t = Double(i) / Double(steps)
-            let envelope = Self.easeInOutSine(min(1, t / 0.12)) * Self.easeInOutSine(min(1, (1 - t) / 0.18))
-            let wave = 0.5 + 0.5 * sin(t * .pi * 2.0)
-            let peak2 = 0.5 + 0.32 * sin(t * .pi * 2.0 - 0.15)
-            let mix = Float(max(wave, peak2) * envelope)
-            let perceived = Self.breathFloor + mix * (peak - Self.breathFloor)
+            let envelope = Self.easeInOutSine(min(1, t / 0.10))
+                * Self.easeInOutSine(min(1, (1 - t) / 0.16))
+            let primary = 0.5 + 0.5 * sin(t * .pi * 4.0 - .pi / 2)
+            let echo = 0.5 + 0.36 * sin(t * .pi * 4.0 - .pi / 2 - 0.34)
+            let mix = Float(max(primary, echo) * envelope)
+            let perceived = Self.darkFloor + mix * (peak - Self.darkFloor)
             setPerceived(perceived)
             if i < steps {
                 try await clock.sleep(until: t0 + .seconds(duration * Double(i + 1) / Double(steps)))
@@ -298,13 +283,5 @@ final class AnimationEngine {
 
     private static func easeOutCubic(_ t: Double) -> Double {
         1 - pow(1 - t, 3)
-    }
-
-    private static func easeInCubic(_ t: Double) -> Double {
-        t * t * t
-    }
-
-    private static func easeOutQuart(_ t: Double) -> Double {
-        1 - pow(1 - t, 4)
     }
 }

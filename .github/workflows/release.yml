@@ -1,0 +1,554 @@
+name: Signed Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build, sign, and notarize
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: release-signing
+    outputs:
+      artifact_name: ${{ steps.release_metadata.outputs.artifact_name }}
+      version: ${{ steps.release_metadata.outputs.version }}
+      commit: ${{ steps.release_metadata.outputs.commit }}
+
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag and version
+        id: release_metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: release tag must have the exact form vX.Y.Z" >&2
+            exit 1
+          fi
+
+          release_version="${GITHUB_REF_NAME#v}"
+          plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          if [[ "$release_version" != "$plist_version" ]]; then
+            echo "error: tag version $release_version does not match Info.plist version $plist_version" >&2
+            exit 1
+          fi
+
+          event_commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          head_commit="$(git rev-parse 'HEAD^{commit}')"
+          tag_commit="$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "$event_commit" != "$head_commit" || "$tag_commit" != "$head_commit" ]]; then
+            echo "error: release event, checked-out source, and tag resolve to different commits" >&2
+            exit 1
+          fi
+          main_ref='refs/remotes/origin/main'
+          git show-ref --verify --quiet "$main_ref" || {
+            echo "error: origin/main was not fetched" >&2
+            exit 1
+          }
+          git merge-base --is-ancestor "$tag_commit" "$main_ref" || {
+            echo "error: release tag commit is not reachable from main" >&2
+            exit 1
+          }
+
+          /usr/bin/plutil -lint Resources/Info.plist Resources/CodexWave.entitlements >/dev/null
+          /bin/bash -n build-app.sh
+          /bin/bash -n script/build_and_run.sh
+
+          artifact_name="codexwave-release-$release_version"
+          printf 'RELEASE_VERSION=%s\n' "$release_version" >> "$GITHUB_ENV"
+          {
+            printf 'version=%s\n' "$release_version"
+            printf 'artifact_name=%s\n' "$artifact_name"
+            printf 'commit=%s\n' "$tag_commit"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify release tag protections
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          rulesets="$(gh api "repos/$GITHUB_REPOSITORY/rulesets?includes_parents=true&per_page=100")"
+          verify_ruleset() {
+            local name="$1"
+            shift
+            local ruleset_id
+            local details
+            local required_rule
+
+            ruleset_id="$(
+              printf '%s' "$rulesets" \
+                | jq -r --arg name "$name" \
+                  '[.[] | select(.name == $name and .target == "tag" and .enforcement == "active")] | if length == 1 then .[0].id else empty end'
+            )"
+            [[ -n "$ruleset_id" ]] || {
+              echo "error: active tag ruleset '$name' is missing or ambiguous" >&2
+              exit 1
+            }
+            details="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")"
+            printf '%s' "$details" \
+              | jq -e '.target == "tag" and .enforcement == "active" and (.conditions.ref_name.include | index("refs/tags/v*.*.*") != null) and ((.conditions.ref_name.exclude // []) | length == 0)' \
+                >/dev/null || {
+                  echo "error: tag ruleset '$name' has the wrong target or pattern" >&2
+                  exit 1
+                }
+            for required_rule in "$@"; do
+              printf '%s' "$details" \
+                | jq -e --arg rule "$required_rule" '[.rules[].type] | index($rule) != null' \
+                  >/dev/null || {
+                    echo "error: tag ruleset '$name' is missing '$required_rule'" >&2
+                    exit 1
+                  }
+            done
+          }
+
+          verify_ruleset "Restricted release tag creation" creation
+          verify_ruleset "Immutable release tags" update deletion
+
+      - name: Run tests
+        run: swift test --jobs 2
+
+      - name: Configure ephemeral signing and notarization credentials
+        shell: bash
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          NOTARY_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          require_secret() {
+            local secret_name="$1"
+            local secret_value="$2"
+            if [[ -z "$secret_value" ]]; then
+              echo "error: required GitHub Actions secret $secret_name is not configured" >&2
+              exit 1
+            fi
+          }
+
+          require_secret MACOS_CERTIFICATE_P12_BASE64 "$CERTIFICATE_P12_BASE64"
+          require_secret MACOS_CERTIFICATE_PASSWORD "$CERTIFICATE_PASSWORD"
+          require_secret APPLE_API_KEY_P8_BASE64 "$NOTARY_API_KEY_P8_BASE64"
+          require_secret APPLE_API_KEY_ID "$NOTARY_API_KEY_ID"
+          require_secret APPLE_API_ISSUER_ID "$NOTARY_API_ISSUER_ID"
+
+          certificate_path="$RUNNER_TEMP/codexwave-developer-id.p12"
+          notary_key_path="$RUNNER_TEMP/codexwave-notary-api-key.p8"
+          keychain_path="$RUNNER_TEMP/codexwave-signing.keychain-db"
+          notary_profile="codexwave-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          keychain_password="$(/usr/bin/openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+
+          printf '%s' "$CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$certificate_path"
+          printf '%s' "$NOTARY_API_KEY_P8_BASE64" | /usr/bin/base64 -D > "$notary_key_path"
+          [[ -s "$certificate_path" ]] || { echo "error: decoded signing certificate is empty" >&2; exit 1; }
+          [[ -s "$notary_key_path" ]] || { echo "error: decoded notary API key is empty" >&2; exit 1; }
+
+          /usr/bin/security create-keychain -p "$keychain_password" "$keychain_path"
+          /usr/bin/security set-keychain-settings -lut 21600 "$keychain_path"
+          /usr/bin/security unlock-keychain -p "$keychain_password" "$keychain_path"
+          /usr/bin/security import "$certificate_path" \
+            -k "$keychain_path" \
+            -P "$CERTIFICATE_PASSWORD" \
+            -f pkcs12 \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          /usr/bin/security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "$keychain_password" \
+            "$keychain_path" >/dev/null
+          /usr/bin/security list-keychains -d user -s "$keychain_path"
+
+          identities="$(
+            /usr/bin/security find-identity -v -p codesigning "$keychain_path" \
+              | /usr/bin/sed -nE 's/^[[:space:]]*[0-9]+\)[[:space:]]+[[:xdigit:]]+[[:space:]]+"(Developer ID Application:[^"]+)".*/\1/p'
+          )"
+          identity_count="$(printf '%s\n' "$identities" | /usr/bin/sed '/^$/d' | /usr/bin/wc -l | /usr/bin/tr -d '[:space:]')"
+          if [[ "$identity_count" != "1" ]]; then
+            echo "error: expected exactly one valid Developer ID Application identity; found $identity_count" >&2
+            exit 1
+          fi
+          sign_identity="$(printf '%s\n' "$identities" | /usr/bin/sed -n '1p')"
+          [[ "$sign_identity" == "Developer ID Application:"* ]] || {
+            echo "error: imported identity is not a Developer ID Application identity" >&2
+            exit 1
+          }
+
+          /usr/bin/xcrun notarytool store-credentials "$notary_profile" \
+            --key "$notary_key_path" \
+            --key-id "$NOTARY_API_KEY_ID" \
+            --issuer "$NOTARY_API_ISSUER_ID" \
+            --keychain "$keychain_path" \
+            --validate
+
+          {
+            printf 'CODEXWAVE_SIGN_IDENTITY=%s\n' "$sign_identity"
+            printf 'CODEXWAVE_NOTARY_PROFILE=%s\n' "$notary_profile"
+            printf 'CODEXWAVE_NOTARY_KEYCHAIN=%s\n' "$keychain_path"
+          } >> "$GITHUB_ENV"
+
+          /bin/rm -f "$certificate_path" "$notary_key_path"
+          echo "Configured signing identity: $sign_identity"
+
+      - name: Build signed and notarized release
+        run: ./build-app.sh --notarize
+
+      - name: Verify final release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dmg_path="dist/CodexWave-${RELEASE_VERSION}-universal.dmg"
+          dmg_checksum="${dmg_path}.sha256"
+          [[ -f "$dmg_path" ]] || { echo "error: notarized DMG was not produced at $dmg_path" >&2; exit 1; }
+          [[ -f "$dmg_checksum" ]] || { echo "error: DMG checksum was not produced at $dmg_checksum" >&2; exit 1; }
+
+          /usr/bin/hdiutil verify "$dmg_path"
+          /usr/bin/codesign --verify --strict --verbose=2 "$dmg_path"
+          /usr/bin/xcrun stapler validate "$dmg_path"
+          /usr/sbin/spctl -a -t open --context context:primary-signature -vv "$dmg_path"
+          (
+            cd dist
+            /usr/bin/shasum -a 256 -c "$(basename "$dmg_checksum")"
+          )
+
+      - name: Upload notarized release artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.release_metadata.outputs.artifact_name }}
+          path: |
+            dist/CodexWave-${{ steps.release_metadata.outputs.version }}-universal.dmg
+            dist/CodexWave-${{ steps.release_metadata.outputs.version }}-universal.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Remove temporary signing material
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set +e
+          /usr/bin/security delete-keychain "$RUNNER_TEMP/codexwave-signing.keychain-db" >/dev/null 2>&1
+          /bin/rm -f \
+            "$RUNNER_TEMP/codexwave-developer-id.p12" \
+            "$RUNNER_TEMP/codexwave-notary-api-key.p8"
+
+  smoke:
+    name: Runtime smoke (${{ matrix.system }} · ${{ matrix.architecture }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            system: macOS 14
+            architecture: arm64
+          - runner: macos-15
+            system: macOS 15
+            architecture: arm64
+          - runner: macos-15-intel
+            system: macOS 15
+            architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ needs.package.outputs.version }}
+
+    steps:
+      - name: Download exact notarized release artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package.outputs.artifact_name }}
+          path: dist
+
+      - name: Verify, install, launch, and stop packaged app
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          host_architecture="$(/usr/bin/uname -m)"
+          if [[ "$host_architecture" != "${{ matrix.architecture }}" ]]; then
+            echo "error: expected ${{ matrix.architecture }} runner, got $host_architecture" >&2
+            exit 1
+          fi
+
+          dmg_path="dist/CodexWave-${RELEASE_VERSION}-universal.dmg"
+          checksum_path="${dmg_path}.sha256"
+          [[ -f "$dmg_path" ]] || { echo "error: downloaded DMG is missing" >&2; exit 1; }
+          [[ -f "$checksum_path" ]] || { echo "error: downloaded DMG checksum is missing" >&2; exit 1; }
+          (
+            cd dist
+            /usr/bin/shasum -a 256 -c "$(basename "$checksum_path")"
+          )
+
+          /usr/bin/hdiutil verify "$dmg_path"
+          /usr/bin/codesign --verify --strict --verbose=2 "$dmg_path"
+          /usr/bin/xcrun stapler validate "$dmg_path"
+          /usr/sbin/spctl -a -t open --context context:primary-signature -vv "$dmg_path"
+
+          smoke_root="$(/usr/bin/mktemp -d "$RUNNER_TEMP/codexwave-smoke.XXXXXX")"
+          mount_dir="$smoke_root/mount"
+          installed_app="/Applications/CodexWave.app"
+          app_pid=""
+          mounted=0
+          installed_by_smoke=0
+          /bin/mkdir -p "$mount_dir"
+
+          cleanup_smoke() {
+            if [[ -n "$app_pid" ]] && /bin/kill -0 "$app_pid" >/dev/null 2>&1; then
+              /bin/kill -TERM "$app_pid" >/dev/null 2>&1 || true
+              wait "$app_pid" >/dev/null 2>&1 || true
+            fi
+            if [[ "$mounted" == 1 ]]; then
+              /usr/bin/hdiutil detach "$mount_dir" >/dev/null 2>&1 || true
+            fi
+            if [[ "$installed_by_smoke" == 1 ]]; then
+              case "$installed_app" in
+                /Applications/CodexWave.app) sudo /bin/rm -rf "$installed_app" ;;
+              esac
+            fi
+            case "$smoke_root" in
+              "$RUNNER_TEMP"/codexwave-smoke.*) /bin/rm -rf "$smoke_root" ;;
+            esac
+          }
+          trap cleanup_smoke EXIT
+
+          [[ ! -e "$installed_app" && ! -L "$installed_app" ]] || {
+            echo "error: clean runner unexpectedly contains $installed_app" >&2
+            exit 1
+          }
+
+          /usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg_path" >/dev/null
+          mounted=1
+          packaged_app="$mount_dir/CodexWave.app"
+          [[ -d "$packaged_app" ]] || { echo "error: DMG does not contain CodexWave.app" >&2; exit 1; }
+          sudo /usr/bin/ditto "$packaged_app" "$installed_app"
+          installed_by_smoke=1
+          /usr/bin/hdiutil detach "$mount_dir" >/dev/null
+          mounted=0
+
+          app_executable="$installed_app/Contents/MacOS/CodexWave"
+          hook_executable="$installed_app/Contents/MacOS/codexwave-hook"
+          [[ -x "$app_executable" ]] || { echo "error: installed app executable is missing" >&2; exit 1; }
+          [[ -x "$hook_executable" ]] || { echo "error: installed hook executable is missing" >&2; exit 1; }
+
+          /usr/bin/lipo "$app_executable" -verify_arch arm64 x86_64
+          /usr/bin/lipo "$hook_executable" -verify_arch arm64 x86_64
+          /usr/bin/codesign --verify --deep --strict --all-architectures --verbose=2 "$installed_app"
+          /usr/bin/codesign --verify --strict --all-architectures --verbose=2 "$hook_executable"
+          /usr/sbin/spctl --assess --type execute --verbose=2 "$installed_app"
+          /usr/bin/syspolicy_check distribution "$installed_app" --verbose
+
+          quarantine_stamp="$(printf '%x' "$(/bin/date +%s)")"
+          sudo /usr/bin/xattr -w com.apple.quarantine "0081;$quarantine_stamp;CodexWaveCI;" "$installed_app"
+          /usr/bin/xattr -p com.apple.quarantine "$installed_app" >/dev/null
+          /usr/sbin/spctl --assess --type execute --verbose=2 "$installed_app"
+          sudo /usr/bin/xattr -d com.apple.quarantine "$installed_app"
+
+          hook_support="$HOME/Library/Application Support/CodexWave"
+          "$hook_executable" '{"type":"agent-turn-complete","cwd":"/tmp/CodexWave-Release-Smoke"}'
+          hook_payload="$(find "$hook_support" -maxdepth 1 -type f -name 'notify-*.json' -print -quit)"
+          [[ -n "$hook_payload" ]] || {
+            echo "error: native helper did not write a handoff payload" >&2
+            exit 1
+          }
+          [[ "$(/usr/bin/plutil -extract type raw -o - "$hook_payload")" == "agent-turn-complete" ]] || {
+            echo "error: native helper wrote an unexpected handoff payload" >&2
+            exit 1
+          }
+
+          lifecycle_pid="$$"
+          lifecycle_state="$hook_support/active-pi-$lifecycle_pid.json"
+          "$hook_executable" \
+            "{\"type\":\"codexwave-agent-start\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-Release-Smoke\"}"
+          [[ -f "$lifecycle_state" ]] || {
+            echo "error: installed helper did not persist Pi lifecycle state" >&2
+            exit 1
+          }
+          lifecycle_identity="$(/usr/bin/plutil -extract process_start_usec raw -o - "$lifecycle_state")"
+          [[ "$lifecycle_identity" =~ ^[1-9][0-9]*$ ]] || {
+            echo "error: Pi lifecycle state is missing process birth identity" >&2
+            exit 1
+          }
+          "$hook_executable" \
+            "{\"type\":\"codexwave-agent-settled\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-Release-Smoke\"}"
+          [[ ! -e "$lifecycle_state" ]] || {
+            echo "error: settled Pi lifecycle state was not removed" >&2
+            exit 1
+          }
+
+          installed_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed_app/Contents/Info.plist")"
+          [[ "$installed_version" == "$RELEASE_VERSION" ]] || {
+            echo "error: installed app version $installed_version does not match $RELEASE_VERSION" >&2
+            exit 1
+          }
+
+          if /usr/bin/pgrep -x CodexWave >/dev/null 2>&1; then
+            echo "error: an unexpected CodexWave process already exists on the clean runner" >&2
+            exit 1
+          fi
+
+          /usr/bin/open -n -g -F \
+            --arch "$host_architecture" \
+            "$installed_app"
+
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            app_pid="$(/usr/bin/pgrep -x CodexWave | /usr/bin/head -n 1 || true)"
+            [[ -n "$app_pid" ]] && break
+            /bin/sleep 1
+          done
+          if [[ -z "$app_pid" ]]; then
+            echo "error: Launch Services did not start CodexWave from $installed_app" >&2
+            exit 1
+          fi
+
+          process_command="$(/bin/ps -p "$app_pid" -o command= | /usr/bin/sed 's/^[[:space:]]*//')"
+          if [[ "$process_command" != "$app_executable" && "$process_command" != "$app_executable "* ]]; then
+            echo "error: PID $app_pid is not the app copied from the packaged DMG" >&2
+            echo "observed command: $process_command" >&2
+            exit 1
+          fi
+
+          for second in 1 2 3 4 5 6 7 8; do
+            /bin/sleep 1
+            if ! /bin/kill -0 "$app_pid" >/dev/null 2>&1; then
+              echo "error: CodexWave exited during runtime smoke after $second second(s)" >&2
+              wait "$app_pid" >/dev/null 2>&1 || true
+              app_pid=""
+              exit 1
+            fi
+          done
+
+          echo "CodexWave remained alive for 8 seconds on $host_architecture"
+          /bin/kill -TERM "$app_pid"
+          wait "$app_pid" >/dev/null 2>&1 || true
+          app_pid=""
+
+          cleanup_smoke
+          trap - EXIT
+
+  publish:
+    name: Publish verified GitHub Release
+    needs:
+      - package
+      - smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.package.outputs.version }}
+      BUILD_COMMIT: ${{ needs.package.outputs.commit }}
+
+    steps:
+      - name: Download smoke-tested release artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package.outputs.artifact_name }}
+          path: dist
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          dmg_path="dist/CodexWave-${RELEASE_VERSION}-universal.dmg"
+          dmg_checksum="${dmg_path}.sha256"
+          [[ -f "$dmg_path" && -f "$dmg_checksum" ]] || {
+            echo "error: smoke-tested DMG release pair is incomplete" >&2
+            exit 1
+          }
+          (
+            cd dist
+            sha256sum -c "$(basename "$dmg_checksum")"
+          )
+
+          rulesets="$(gh api "repos/$GITHUB_REPOSITORY/rulesets?includes_parents=true&per_page=100")"
+          immutable_ruleset_id="$(
+            printf '%s' "$rulesets" \
+              | jq -r '[.[] | select(.name == "Immutable release tags" and .target == "tag" and .enforcement == "active")] | if length == 1 then .[0].id else empty end'
+          )"
+          [[ -n "$immutable_ruleset_id" ]] || {
+            echo "error: Immutable release tags ruleset is not active" >&2
+            exit 1
+          }
+          immutable_ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$immutable_ruleset_id")"
+          printf '%s' "$immutable_ruleset" \
+            | jq -e '
+                .target == "tag"
+                and .enforcement == "active"
+                and (.conditions.ref_name.include | index("refs/tags/v*.*.*") != null)
+                and ((.conditions.ref_name.exclude // []) | length == 0)
+                and ([.rules[].type] | index("update") != null)
+                and ([.rules[].type] | index("deletion") != null)
+              ' >/dev/null || {
+                echo "error: Immutable release tags ruleset changed during the release" >&2
+                exit 1
+              }
+
+          resolve_remote_tag_commit() {
+            local response
+            local object_type
+            local object_sha
+            local depth=0
+
+            response="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+            object_type="$(printf '%s' "$response" | jq -r '.object.type')"
+            object_sha="$(printf '%s' "$response" | jq -r '.object.sha')"
+            while [[ "$object_type" == "tag" ]]; do
+              depth=$((depth + 1))
+              [[ "$depth" -le 8 ]] || return 1
+              response="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")"
+              object_type="$(printf '%s' "$response" | jq -r '.object.type')"
+              object_sha="$(printf '%s' "$response" | jq -r '.object.sha')"
+            done
+            [[ "$object_type" == "commit" ]] || return 1
+            printf '%s\n' "$object_sha"
+          }
+
+          remote_tag_commit="$(resolve_remote_tag_commit)" || {
+            echo "error: could not dereference the remote release tag" >&2
+            exit 1
+          }
+          [[ "$remote_tag_commit" == "$BUILD_COMMIT" ]] || {
+            echo "error: remote tag changed: built $BUILD_COMMIT, current $remote_tag_commit" >&2
+            exit 1
+          }
+
+          main_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          comparison_status="$(
+            gh api "repos/$GITHUB_REPOSITORY/compare/${BUILD_COMMIT}...${main_commit}" --jq '.status'
+          )"
+          [[ "$comparison_status" == "ahead" || "$comparison_status" == "identical" ]] || {
+            echo "error: built commit is no longer reachable from main" >&2
+            exit 1
+          }
+
+          release_assets=("$dmg_path" "$dmg_checksum")
+          gh release create "$GITHUB_REF_NAME" "${release_assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "CodexWave $RELEASE_VERSION" \
+            --generate-notes

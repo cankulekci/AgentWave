@@ -16,12 +16,6 @@ struct CodexWaveApp: App {
             SignalCommands(state: state)
         }
 
-        Window("Signal Studio", id: "signal-studio") {
-            SignalStudioView(state: state)
-        }
-        .defaultSize(width: 960, height: 640)
-        .windowResizability(.contentMinSize)
-
         Settings {
             CodexWaveSettingsView(state: state, loginItems: loginItems)
         }
@@ -30,7 +24,6 @@ struct CodexWaveApp: App {
 
 private struct SignalCommands: Commands {
     @ObservedObject var state: AppState
-    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandMenu("Signal") {
@@ -43,21 +36,6 @@ private struct SignalCommands: Commands {
                 state.toggleWatching()
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
-
-            Divider()
-
-            Button(state.isMutedNow ? "End Quiet Mode" : "Quiet for 15 Minutes") {
-                state.isMutedNow ? state.clearMute() : state.muteForFifteenMinutes()
-            }
-            .keyboardShortcut("q", modifiers: [.command, .shift])
-
-            Divider()
-
-            Button("Open Signal Studio") {
-                openWindow(id: "signal-studio")
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
         }
     }
 }
@@ -66,21 +44,9 @@ private struct SignalCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        closeRestoredStudioWindows()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
-    }
-
-    private func closeRestoredStudioWindows() {
-        for window in NSApp.windows where isSignalStudio(window) {
-            window.isRestorable = false
-            window.close()
-        }
-    }
-
-    private func isSignalStudio(_ window: NSWindow) -> Bool {
-        window.identifier?.rawValue == "signal-studio" || window.title == "Signal Studio"
     }
 }

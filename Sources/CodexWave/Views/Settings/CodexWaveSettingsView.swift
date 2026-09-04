@@ -49,22 +49,22 @@ private struct GeneralSettingsView: View {
                 }
             }
 
-            Section("Quiet behavior") {
+            Section("Focus") {
                 Toggle("Respect Focus", isOn: $state.respectFocus)
-                Text("When enabled, Focus and Quiet mode silence sound and trackpad haptics. The keyboard signal remains at a reduced intensity.")
+                Text("When enabled, Focus silences sound and trackpad haptics. The keyboard signal remains at a reduced intensity.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section("Energy") {
                 Toggle("Animate the keyboard while agents run", isOn: $state.runningGlowEnabled)
-                Text("Off by default. Completion signals still play; disabling the continuous run glow greatly reduces hardware activity.")
+                Text("Off by default. Completion signals still play.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section("Local history") {
-                LabeledContent("Retention", value: "50 signal records")
+                LabeledContent("Retention", value: "3 signal records")
                 Text("CodexWave stores timestamps, source, outcome, and project name only. Prompt and assistant text are not stored.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -72,15 +72,6 @@ private struct GeneralSettingsView: View {
                     state.clearHistory()
                 }
                 .disabled(state.recent.isEmpty)
-            }
-
-            Section("Support") {
-                Button("Copy Diagnostics") {
-                    state.copyDiagnostics()
-                }
-                Text("Copies version, backend, hook, and monitor state. Process arguments and project paths are omitted.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -107,67 +98,55 @@ private struct SignalSettingsView: View {
                     }
                 }
 
-                LabeledContent("Intensity") {
-                    HStack {
-                        Slider(
-                            value: $state.intensity,
-                            in: IntensitySetting.minimum...IntensitySetting.maximum,
-                            step: 0.05
-                        ) {
-                            Text("Signal intensity")
-                        }
-                        Text("\(Int((state.intensity * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 38, alignment: .trailing)
-                    }
-                    .frame(width: 290)
+                Slider(
+                    value: $state.intensity,
+                    in: IntensitySetting.minimum...IntensitySetting.maximum,
+                    step: 0.05
+                ) {
+                    Text("Intensity")
+                } minimumValueLabel: {
+                    Text("Low")
+                } maximumValueLabel: {
+                    Text("\(Int((state.intensity * 100).rounded()))%")
                 }
+                .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
 
-                Button("Test Signal", systemImage: "play.fill") {
+                Button("Test") {
                     state.testAnimation()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
             }
 
             Section("Feedback") {
                 Toggle("Trackpad haptics", isOn: $state.hapticEnabled)
                 if state.hapticEnabled {
-                    LabeledContent("Haptic duration") {
-                        HStack {
-                            Slider(value: $state.hapticDuration, in: 0.5...10, step: 0.5) {
-                                Text("Trackpad haptic duration")
-                            }
-                            Text(String(format: "%.1f s", state.hapticDuration))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 42, alignment: .trailing)
-                        }
-                        .frame(width: 290)
+                    Slider(value: $state.hapticDuration, in: 0.5...10, step: 0.5) {
+                        Text("Haptic duration")
+                    } minimumValueLabel: {
+                        Text("0.5s")
+                    } maximumValueLabel: {
+                        Text(String(format: "%.1fs", state.hapticDuration))
                     }
+                    .accessibilityValue(String(format: "%.1f seconds", state.hapticDuration))
                 }
                 Toggle("Completion sound", isOn: $state.soundEnabled)
             }
 
             Section("Ambient sensor") {
-                Toggle("Smart Light", isOn: $state.ambientLightEnabled)
-                Text("When enabled, non-approval signals are skipped above the threshold. The sensor value is an approximate system reading, not calibrated lux.")
+                Toggle("Skip signals in bright rooms", isOn: $state.ambientLightEnabled)
+                Text("The sensor reading is approximate. Approval signals are never skipped.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 if state.ambientLightEnabled {
-                    LabeledContent("Threshold") {
-                        HStack {
-                            Slider(value: $state.ambientLightThreshold, in: 50...2000, step: 50) {
-                                Text("Ambient reading threshold")
-                            }
-                            Text("\(Int(state.ambientLightThreshold))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40, alignment: .trailing)
-                        }
-                        .frame(width: 290)
+                    Slider(value: $state.ambientLightThreshold, in: 50...2000, step: 50) {
+                        Text("Threshold")
+                    } minimumValueLabel: {
+                        Text("50")
+                    } maximumValueLabel: {
+                        Text("\(Int(state.ambientLightThreshold))")
                     }
+                    .accessibilityValue("\(Int(state.ambientLightThreshold))")
                 }
             }
         }
@@ -185,7 +164,42 @@ private struct AgentSettingsView: View {
                 ForEach(WatchedAgent.allCases) { agent in
                     Toggle(agent.settingsLabel, isOn: enabledBinding(for: agent))
                 }
-                Text("Antigravity can remain active between tasks, so it is off by default.")
+                Text("Idle interactive terminals are ignored. Pi uses lifecycle events; other agents are shown as running only for explicit one-shot commands.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Pi activity integration") {
+                LabeledContent("Status", value: piHookStatusText)
+                Text(piHookExplanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                switch state.piHookStatus {
+                case .installed:
+                    Button("Remove Pi Integration", role: .destructive) {
+                        state.removePiHook()
+                    }
+                case .needsUpdate:
+                    Button("Update Pi Integration") {
+                        state.installPiHook()
+                    }
+                case .notInstalled:
+                    Button("Install Pi Integration") {
+                        state.installPiHook()
+                    }
+                case .conflict:
+                    EmptyView()
+                }
+
+                if !state.piHookMessage.isEmpty {
+                    Text(state.piHookMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+
+                Text("Only the event state, process ID, and final project folder name are passed locally to CodexWave.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -218,16 +232,17 @@ private struct AgentSettingsView: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-            }
 
-            Section("Privacy") {
-                Label("Hook payloads contain only event type and the final project folder name. Temporary files are consumed and deleted.", systemImage: "lock.shield")
+                Text("The hook passes only the event type and final project folder name. Temporary files are deleted after use.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .onAppear { state.refreshHookStatus() }
+        .onAppear {
+            state.refreshPiHookStatus()
+            state.refreshHookStatus()
+        }
         .confirmationDialog(
             "Replace the existing Codex notify command?",
             isPresented: $confirmReplacement,
@@ -255,6 +270,28 @@ private struct AgentSettingsView: View {
         case .otherNotify: return "Another notify command is configured"
         case .missingConfig: return "Codex config not created yet"
         case .notInstalled: return "Not installed"
+        }
+    }
+
+    private var piHookStatusText: String {
+        switch state.piHookStatus {
+        case .installed: return "Installed"
+        case .needsUpdate: return "Update available"
+        case .notInstalled: return "Not installed"
+        case .conflict: return "Existing file left unchanged"
+        }
+    }
+
+    private var piHookExplanation: String {
+        switch state.piHookStatus {
+        case .installed:
+            return "Pi reports when real agent work starts and when it settles. An idle Pi prompt stays idle in CodexWave."
+        case .needsUpdate:
+            return "Update the managed extension, then run /reload in open Pi sessions."
+        case .notInstalled:
+            return "Install the local extension for accurate Pi activity. Open Pi sessions need /reload once."
+        case .conflict:
+            return "~/.pi/agent/extensions/codexwave.ts already contains something else. CodexWave will not overwrite it."
         }
     }
 

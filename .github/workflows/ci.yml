@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS 14 · Apple Silicon
+            runner: macos-14
+            native_arch: arm64
+            package_dmg: false
+          - name: macOS 15 · Apple Silicon
+            runner: macos-15
+            native_arch: arm64
+            package_dmg: true
+          - name: macOS 15 · Intel
+            runner: macos-15-intel
+            native_arch: x86_64
+            package_dmg: false
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show runner and Swift toolchain
+        run: |
+          uname -a
+          swift --version
+
+      - name: Validate manifests and scripts
+        run: |
+          bash -n build-app.sh
+          bash -n script/build_and_run.sh
+          plutil -lint Resources/Info.plist Resources/CodexWave.entitlements
+
+      - name: Run tests
+        run: swift test --jobs 2
+
+      - name: Assemble native app bundle
+        run: ./build-app.sh
+
+      - name: Verify and launch native app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          native_archs="$(lipo -archs .build/CodexWave.app/Contents/MacOS/CodexWave)"
+          [[ " $native_archs " == *" ${{ matrix.native_arch }} "* ]] || {
+            echo "error: native executable does not contain ${{ matrix.native_arch }}" >&2
+            exit 1
+          }
+          hook_archs="$(lipo -archs .build/CodexWave.app/Contents/MacOS/codexwave-hook)"
+          [[ " $hook_archs " == *" ${{ matrix.native_arch }} "* ]] || {
+            echo "error: native helper does not contain ${{ matrix.native_arch }}" >&2
+            exit 1
+          }
+          codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
+          codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
+
+          hook_support="$HOME/Library/Application Support/CodexWave"
+          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
+            '{"type":"agent-turn-complete","cwd":"/tmp/CodexWave-CI"}'
+          hook_payload="$(find "$hook_support" -maxdepth 1 -type f -name 'notify-*.json' -print -quit)"
+          [[ -n "$hook_payload" ]] || {
+            echo "error: native helper did not write a handoff payload" >&2
+            exit 1
+          }
+          [[ "$(plutil -extract type raw -o - "$hook_payload")" == "agent-turn-complete" ]] || {
+            echo "error: native helper wrote an unexpected handoff payload" >&2
+            exit 1
+          }
+
+          lifecycle_pid="$$"
+          lifecycle_state="$hook_support/active-pi-$lifecycle_pid.json"
+          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
+            "{\"type\":\"codexwave-agent-start\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-CI\"}"
+          [[ -f "$lifecycle_state" ]] || {
+            echo "error: native helper did not persist Pi lifecycle state" >&2
+            exit 1
+          }
+          lifecycle_identity="$(plutil -extract process_start_usec raw -o - "$lifecycle_state")"
+          [[ "$lifecycle_identity" =~ ^[1-9][0-9]*$ ]] || {
+            echo "error: Pi lifecycle state is missing process birth identity" >&2
+            exit 1
+          }
+          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
+            "{\"type\":\"codexwave-agent-settled\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-CI\"}"
+          [[ ! -e "$lifecycle_state" ]] || {
+            echo "error: settled Pi lifecycle state was not removed" >&2
+            exit 1
+          }
+
+          cleanup_app() {
+            pkill -x CodexWave >/dev/null 2>&1 || true
+          }
+          trap cleanup_app EXIT
+          open -n .build/CodexWave.app
+          for _ in {1..20}; do
+            if pgrep -x CodexWave >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          pgrep -x CodexWave >/dev/null
+          sleep 3
+          pgrep -x CodexWave >/dev/null
+          cleanup_app
+          trap - EXIT
+
+      - name: Assemble and inspect universal packaging DMG
+        if: ${{ matrix.package_dmg }}
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          ./build-app.sh --dmg
+          lipo .build/CodexWave.app/Contents/MacOS/CodexWave -verify_arch arm64 x86_64
+          lipo .build/CodexWave.app/Contents/MacOS/codexwave-hook -verify_arch arm64 x86_64
+          codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
+          codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
+          test -f ".build/CodexWave-$version-local-unnotarized.dmg"

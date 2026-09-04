@@ -56,8 +56,7 @@ final class CodexProcessWatcher: ObservableObject {
         let agents = activeAgents
         guard !agents.isEmpty else { return "No active agents" }
         if agents.count == 1, let agent = agents.first {
-            let count = activeCounts[agent, default: 0]
-            return count > 1 ? "\(agent.displayName) · \(count) processes" : agent.displayName
+            return agent.displayName
         }
         return "\(agents.count) agents active"
     }
