@@ -228,8 +228,9 @@ final class AppState: ObservableObject {
     func startAmbientLightTimer(interval: TimeInterval = 10.0) {
         ambientTimer?.invalidate()
         ambientTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let owner = self else { return }
             Task { @MainActor in
-                await self?.updateAmbientLightReading()
+                await owner.updateAmbientLightReading()
             }
         }
         ambientTimer?.tolerance = interval / 5
@@ -679,8 +680,9 @@ final class AppState: ObservableObject {
         updateElapsed()
         guard isAgentRunning else { return }
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let owner = self else { return }
             Task { @MainActor in
-                self?.updateElapsed()
+                owner.updateElapsed()
             }
         }
     }
@@ -777,11 +779,12 @@ final class AppState: ObservableObject {
     private func scheduleIconReset(for kind: SignalKind) {
         iconResetTimer?.invalidate()
         iconResetTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+            guard let owner = self else { return }
             Task { @MainActor in
-                guard let self, self.lastKind == kind, !self.isAgentRunning else { return }
-                self.lastKind = nil
-                if self.isWatching {
-                    self.statusMessage = "Watching for agents..."
+                guard owner.lastKind == kind, !owner.isAgentRunning else { return }
+                owner.lastKind = nil
+                if owner.isWatching {
+                    owner.statusMessage = "Watching for agents..."
                 }
             }
         }
