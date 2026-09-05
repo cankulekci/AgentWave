@@ -1,0 +1,42 @@
+name: Bug report
+description: Report reproducible behavior in CodexWave.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Remove prompts, responses, personal paths, and credentials from any
+        examples or logs. For sensitive reports, follow SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: CodexWave version or commit
+      description: Include whether this is a source build or a downloaded release.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Mac model and macOS version
+      description: Include Apple silicon or Intel; identify external keyboards separately.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: For agent detection, include the agent version and launch mode, with private arguments removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include relevant screenshots or short, redacted logs if helpful.
+    validations:
+      required: true
