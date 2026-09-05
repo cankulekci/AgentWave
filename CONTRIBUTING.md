@@ -40,6 +40,12 @@ codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
 
 `./build-app.sh --dmg` creates `.build/CodexWave-<version>-local-unnotarized.dmg` and validates the universal disk-image layout. That artifact remains ad-hoc signed and must not be published. A pull request should explain the user-visible result, list the validation performed, and call out anything that could not be verified on the contributor's hardware.
 
+## Repository maintenance
+
+Work on a branch and open a pull request into `main`. The protected branch requires the three native CI checks (macOS 14 Apple silicon, macOS 15 Apple silicon, and macOS 15 Intel) to pass against the latest base. Force-pushing or deleting `main` is blocked. A second reviewer is not mandatory for this single-maintainer repository, but review conversations must be resolved before merging.
+
+Dependabot checks pinned GitHub Actions once a week and groups proposed updates into one pull request. Updates still require passing CI and a maintainer merge; they are not merged automatically. Keep action references pinned to full commit hashes.
+
 ## Product guardrails
 
 - Keep runtime behavior local unless a separate proposal clearly explains the data flow and obtains project approval.

@@ -6,7 +6,7 @@ Security fixes target the latest published CodexWave release and the current `ma
 
 ## Report a vulnerability
 
-If the repository exposes GitHub's **Report a vulnerability** button, use it to open a private security advisory. If private reporting is unavailable, open a public issue asking the maintainers to provide a private channel, without including vulnerability details. Do not put an unpatched exploit, private path, signing identity, certificate, keychain profile, or user data in a public issue.
+This repository is private. Report vulnerabilities in a repository issue, which is visible to people with repository access. If a report needs a narrower audience, first ask the maintainer for a private channel without including the sensitive details. Never attach credentials, signing keys, keychain exports, or raw user data, even to a private issue. If the repository later becomes public, use GitHub's private vulnerability reporting when available instead of posting vulnerability details publicly.
 
 Include only what is needed to reproduce and assess the problem:
 
