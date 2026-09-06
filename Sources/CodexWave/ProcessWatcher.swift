@@ -35,7 +35,7 @@ final class CodexProcessWatcher: ObservableObject {
         stop()
         requestPoll()
         timer = Timer.scheduledTimer(withTimeInterval: pollingInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.requestPoll() }
+            Task { @MainActor [weak self] in self?.requestPoll() }
         }
         timer?.tolerance = pollingInterval / 4
     }

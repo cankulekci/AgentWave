@@ -26,6 +26,10 @@
 - Wave is the default keyboard pattern, with longer transitions and stronger contrast.
 - The minimum macOS version is 14. Local installation validates a staged replacement before updating Applications.
 
+### Fixed
+
+- A Swift 5.10 compilation error in the process-watching timer.
+
 ### Removed
 
 - The Signal Studio window and its duplicate controls.
