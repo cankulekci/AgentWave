@@ -1,47 +1,65 @@
 # Privacy
 
-CodexWave is designed to work locally. The app has no account system, advertising, analytics SDK, crash-reporting SDK, or app-authored network client.
+CodexWave runs locally. It has no account system, advertising, analytics, crash-reporting service, or app network client.
 
-## Data CodexWave observes
+## What the app reads
 
-CodexWave samples the local process table to identify supported coding-agent executables and wrappers. Matching uses process identifiers, executable paths, and command arguments in memory. Raw process paths and command lines are not written to CodexWave's history. Bare interactive agent processes and known persistent automation transports are excluded because they can remain open while idle. Process lifetime is treated as activity only for explicit one-shot invocations; Pi uses lifecycle events instead.
+Process matching reads local process IDs, executable paths, command arguments, and parent process IDs. These are used in memory to recognize agents and group launchers with their children. When available, the app also reads the final working-folder name and identifies the owning application for foreground sound suppression.
 
-When enabled, the ambient-light filter reads the sensor value exposed by IOKit. Keyboard control reads and writes the built-in keyboard's brightness state through local macOS frameworks. Respect Focus asks macOS for the current Focus state. Open at Login is managed by macOS through `SMAppService`.
+Optional features read the ambient-light sensor and Focus state. Keyboard effects read and change the built-in keyboard's brightness. Open at Login uses macOS login-item management.
 
-## Optional local integrations
+## What stays on your Mac
 
-The Pi integration is opt-in and manages only `~/.pi/agent/extensions/codexwave.ts`. It reports Pi's `agent_start`, `agent_settled`, and active-session shutdown events to the bundled helper. If an unrelated file already exists at that exact path, CodexWave refuses to overwrite or remove it.
+| Location | Contents |
+| --- | --- |
+| macOS preferences for `com.codexwave.CodexWave` | Settings, signal profiles, and up to three recent signal records |
+| `~/Library/Application Support/CodexWave` | Temporary event files, active-session state, and a helper lock file |
+| macOS Notification Center | Delivered notifications, when enabled |
 
-The Codex hook is also opt-in and updates `~/.codex/config.toml` only after the user chooses to install it. If another notify command is configured, the app asks before replacement and keeps a mode-`0600` backup of that assignment at `~/.codex/config.toml.codexwave-backup`.
+A recent signal record contains its time, source, result, short agent or project label, and delivery explanation. Active-session metadata can include the agent, process ID and birth identity, event and turn-start times, owning application identifier, and a project-folder name limited to 80 characters.
 
-The bundled hook sanitizes every event before local handoff. It keeps only:
+CodexWave does not store prompts, assistant responses, tool input or output, raw command lines, full working-directory paths, transcripts, or Claude session identifiers.
 
-- the recognized event type; and
-- the agent name, process identifier, and process-birth identifier for active Pi lifecycle state; and
-- the final project-folder name, limited to 80 characters, when one is available.
+Event and session files use private file permissions (`0600`). Events are deleted after the app reads them; unconsumed events older than five minutes are discarded. Active-session files support restoration after relaunch and are removed when the session settles or its original process is gone. Project-folder names may still identify your work, even without a full path.
 
-Prompt text, assistant text, and absolute working-directory paths are discarded. Each sanitized event is written to a unique mode-`0600` file in `~/Library/Application Support/CodexWave`, consumed by the app, and deleted. While a Pi turn is active, a separate metadata-only state file is retained there so CodexWave can restore the correct status after relaunch; both the PID and process-birth identifier must still match, and the file is removed when Pi settles or the original process no longer exists. Stale handoff files are removed when the listener starts. Integration data is not transmitted over the network.
+## Optional integrations
 
-## Data stored on the Mac
+Pi, Claude, and Codex integrations can be installed and removed in Settings. The command helper is installed there and removed by deleting its link.
 
-CodexWave stores preferences and at most the three recent activity records visible in the menu in the standard macOS preferences container for `com.codexwave.CodexWave`. Activity records contain a timestamp, signal type, source, and a short agent or project label. They do not contain prompts or assistant responses.
+| Integration | Files changed | Behavior |
+| --- | --- | --- |
+| Pi | `~/.pi/agent/extensions/codexwave.ts` | Installs the managed extension; refuses to overwrite or remove an unrelated file |
+| Claude Code | `~/.claude/settings.json` | Adds or removes CodexWave's exact hook commands while preserving other hooks and settings |
+| Codex | `~/.codex/config.toml` | Sets the optional notify hook; asks before replacing an existing notify command |
+| Command helper | `~/.local/bin/codexwave` | Creates a link to the bundled helper; refuses to overwrite an unrelated file |
 
-`~/Library/Application Support/CodexWave` is used for short-lived handoff files and active Pi state. A Codex configuration backup exists only when the app preserved a previous notify configuration.
+If an existing Codex notify command is replaced, its previous assignment is saved with private permissions in `~/.codex/config.toml.codexwave-backup`. Removing the hook restores that assignment. Other Codex settings are not replaced.
 
-## Remove local data
+The event helper receives agent events, discards their content, and saves only the metadata described above. The command helper runs the command you supply with inherited terminal input, output, and environment; it does not save the command text or output. CodexWave does not transmit integration data.
 
-Before uninstalling, remove the Pi integration and Codex hook from CodexWave Settings so the managed Pi file is removed and any previous Codex notify configuration can be restored. Then turn off Open at Login, quit the app, and move it to the Trash.
+## Notifications
 
-Preferences can be removed with:
+macOS notifications are optional and require permission. They can show the agent, project-folder name, and result. Respect Focus suppresses notification requests while Focus is on.
 
-```bash
+macOS may retain delivered notifications after CodexWave's history is cleared. Dismiss those separately in Notification Center.
+
+## Remove the app and its data
+
+1. Remove the Pi and Claude integrations and the Codex hook in **Settings → Agents**. Reload Pi or restart Claude so existing sessions pick up the change.
+2. Turn off **Open CodexWave at login** in General settings.
+3. If installed, remove the `~/.local/bin/codexwave` link.
+4. Quit CodexWave and move `/Applications/CodexWave.app` to the Trash.
+
+You can clear recent signals with **General → Clear Signal History**. To delete all CodexWave preferences after quitting:
+
+```sh
 defaults delete com.codexwave.CodexWave
 ```
 
-The remaining `CodexWave` folder under `~/Library/Application Support` can be moved to the Trash in Finder.
+Move the remaining `CodexWave` folder in `~/Library/Application Support` to the Trash in Finder. A missing preferences domain or support folder means there is nothing to remove there.
 
-## Network behavior
+## Development tools
 
-The app runtime does not send observed process, project, Focus, ambient-light, keyboard, or activity data anywhere. The separate release script contacts Apple's notarization service only when a maintainer explicitly runs `./build-app.sh --notarize`.
+The separate release script contacts Apple's notarization service when a maintainer runs `./build-app.sh --notarize`. This is part of packaging, outside the app runtime. Commands launched through the command helper may have their own network and data behavior.
 
-Privacy behavior is part of the repository source. If the implementation and this document ever disagree, treat that as a bug and report it through the process in [SECURITY.md](SECURITY.md).
+Report unexpected data storage or disclosure using [Security](SECURITY.md).

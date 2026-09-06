@@ -1,21 +1,9 @@
 import Foundation
 import CodexWaveCore
 
-enum AnimationPattern: String, CaseIterable, Identifiable {
-    case singlePulse = "Single Pulse"
-    case severalPulses = "Several Short Pulses"
-    case wave = "Custom Pattern"
+typealias AnimationPattern = SignalPattern
 
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .singlePulse: return "Single Pulse"
-        case .severalPulses: return "Triple Pulse"
-        case .wave: return "Wave"
-        }
-    }
-
+extension SignalPattern {
     var symbolName: String {
         switch self {
         case .singlePulse: return "circle.dotted"

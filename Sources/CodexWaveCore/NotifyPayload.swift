@@ -8,6 +8,9 @@ public struct CodexNotifyEvent: Equatable, Sendable {
     public var project: String?
     public var kind: SignalKind
     public var summary: String
+    public var occurredAt: Date?
+    public var startedAt: Date?
+    public var ownerBundleID: String?
 
     public init(
         type: String,
@@ -16,7 +19,10 @@ public struct CodexNotifyEvent: Equatable, Sendable {
         processStartIdentifier: UInt64? = nil,
         project: String?,
         kind: SignalKind,
-        summary: String
+        summary: String,
+        occurredAt: Date? = nil,
+        startedAt: Date? = nil,
+        ownerBundleID: String? = nil
     ) {
         self.type = type
         self.agent = agent
@@ -25,6 +31,9 @@ public struct CodexNotifyEvent: Equatable, Sendable {
         self.project = project
         self.kind = kind
         self.summary = summary
+        self.occurredAt = occurredAt
+        self.startedAt = startedAt
+        self.ownerBundleID = ownerBundleID
     }
 
     public var isLifecycleSignal: Bool {
@@ -71,8 +80,23 @@ public struct CodexNotifyEvent: Equatable, Sendable {
             processStartIdentifier: processStartIdentifier,
             project: project,
             kind: kind,
-            summary: summary
+            summary: summary,
+            occurredAt: date(object["occurred_at"]),
+            startedAt: date(object["started_at"]),
+            ownerBundleID: (object["owner_bundle_id"] as? String).flatMap(sanitizedBundleID)
         )
+    }
+
+    private static func date(_ value: Any?) -> Date? {
+        guard let number = value as? NSNumber, number.doubleValue.isFinite,
+              number.doubleValue > 0, number.doubleValue <= Date().timeIntervalSince1970 + 60 else { return nil }
+        return Date(timeIntervalSince1970: number.doubleValue)
+    }
+
+    private static func sanitizedBundleID(_ value: String) -> String? {
+        guard value.count <= 200, !value.isEmpty,
+              value.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-").contains($0) }) else { return nil }
+        return value
     }
 
     private static func parsePositiveUInt64(_ value: Any?) -> UInt64? {
@@ -104,8 +128,8 @@ public struct CodexNotifyEvent: Equatable, Sendable {
         return Int32(candidate)
     }
 
-    private static func sanitizedProjectName(_ value: String) -> String? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    public static func sanitizedProjectName(_ value: String) -> String? {
+        let trimmed = value.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let name = URL(fileURLWithPath: trimmed).lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,17 +142,17 @@ public extension SignalKind {
     static func fromNotifyType(_ type: String) -> SignalKind? {
         let normalized = type.lowercased()
         switch normalized {
-        case "codexwave-agent-start":
+        case "codexwave-agent-start", "codexwave-agent-resumed":
             return .running
         case "codexwave-agent-settled":
             return .ended
         case "codexwave-session-shutdown":
             return .ended
-        case "agent-turn-complete":
+        case "agent-turn-complete", "codexwave-agent-complete":
             return .success
-        case "approval-requested", "agent-approval-requested":
+        case "codexwave-approval-requested", "approval-requested", "agent-approval-requested":
             return .approval
-        case "agent-turn-failed", "error", "turn-failed":
+        case "codexwave-agent-failed", "agent-turn-failed", "error", "turn-failed":
             return .failure
         default:
             if normalized.contains("fail") || normalized.contains("error") {

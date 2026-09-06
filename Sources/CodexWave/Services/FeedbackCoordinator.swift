@@ -1,0 +1,126 @@
+import AppKit
+import Foundation
+import CodexWaveCore
+
+struct FeedbackRequest {
+    var kind: SignalKind
+    var source: SignalSource
+    var subject: String
+    var detail: String
+    var agent: WatchedAgent?
+    var ownerBundleID: String?
+    var profile: SignalProfile
+    var respectSmartLight = true
+    var record = true
+}
+
+@MainActor
+final class FeedbackCoordinator {
+    var animator: AnimationEngine!
+    var backlight: KeyboardBacklightController!
+    let notifications = DesktopNotifications()
+    var groupCompletions = true
+    var silenceForegroundSound = false
+    var notificationsEnabled = false
+    var ambientEnabled = false
+    var ambientThreshold: Float = 800
+    var isFocused: () -> Bool = { false }
+    var isAgentEnabled: (WatchedAgent) -> Bool = { _ in true }
+    var onRecord: ((CompletionRecord) -> Void)?
+    var onStatus: ((SignalKind, String, String, Float) -> Void)?
+    var onIdle: (() -> Void)?
+    private var pending: [FeedbackRequest] = []
+    private var task: Task<Void, Never>?
+
+    var isBusy: Bool { task != nil }
+
+    func submit(_ request: FeedbackRequest) {
+        if request.kind == .approval {
+            pending.insert(request, at: 0)
+            animator.cancel()
+        } else { pending.append(request) }
+        guard task == nil else { return }
+        task = Task { [weak self] in await self?.drain() }
+    }
+
+    func clear() {
+        task?.cancel()
+        task = nil
+        pending = []
+        animator.cancel()
+        TrackpadHaptics.shared.stop()
+    }
+
+    func remove(agent: WatchedAgent) {
+        pending.removeAll { $0.agent == agent }
+    }
+
+    private func drain() async {
+        // A bounded window groups completion bursts without delaying approval requests for a full animation.
+        try? await Task.sleep(nanoseconds: 650_000_000)
+        while !pending.isEmpty, !Task.isCancelled {
+            let first = pending.removeFirst()
+            var batch = [first]
+            if groupCompletions, first.source != .test, [.success, .ended].contains(first.kind) {
+                while let next = pending.first, next.source != .test, [.success, .ended].contains(next.kind),
+                      next.profile == first.profile, next.ownerBundleID == first.ownerBundleID {
+                    batch.append(pending.removeFirst())
+                }
+            }
+            await deliver(batch)
+            if Task.isCancelled { return }
+            while animator.isAnimating && !animator.isLooping && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        task = nil
+        onIdle?()
+    }
+
+    private func deliver(_ batch: [FeedbackRequest]) async {
+        guard let request = batch.first else { return }
+        guard request.source == .test || request.agent.map(isAgentEnabled) != false else { return }
+        let reading = await backlight.getAmbientLightLux()
+        guard !Task.isCancelled, request.source == .test || request.agent.map(isAgentEnabled) != false else { return }
+        let focused = isFocused()
+        let foreground = silenceForegroundSound && request.ownerBundleID != nil
+            && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == request.ownerBundleID
+        let bright = request.respectSmartLight && !SmartLightPolicy.shouldPlay(
+            enabled: ambientEnabled, lux: reading, threshold: ambientThreshold)
+        let decision = DeliveryDecision.evaluate(profile: request.profile, kind: request.kind,
+            hardwareAvailable: backlight.isAvailable, brightRoom: bright, focus: focused, foreground: foreground)
+        var reasons = decision.reasons
+        if !request.profile.sound { reasons.append("Sound disabled.") }
+        if request.profile.hapticDuration == 0 { reasons.append("Haptics disabled.") }
+        if batch.count > 1 { reasons.append("Grouped with \(batch.count - 1) nearby completion(s).") }
+        let title = batch.count > 1 ? "\(batch.count) jobs finished" : "\(request.subject): \(request.kind.title.lowercased())"
+        if notificationsEnabled, request.source != .test {
+            if focused { reasons.append("macOS notification silenced by Focus.") }
+            else { reasons.append(await notifications.send(title: title, body: batch.count > 1 ? "Open CodexWave for recent activity." : request.detail)) }
+        }
+        guard !Task.isCancelled else { return }
+        let note = reasons.isEmpty ? "Signal sent with the selected profile." : reasons.joined(separator: " ")
+        onStatus?(request.kind, title, note, reading)
+        for item in batch where item.record && item.source != .test {
+            onRecord?(CompletionRecord(kind: item.kind, source: item.source, detail: item.detail, deliveryNote: note))
+        }
+        let duration = decision.haptic ? min(10, max(0, request.profile.hapticDuration)) : 0
+        if decision.light {
+            animator.play(request.profile.pattern, hapticDuration: duration,
+                          hapticInterval: request.kind.hapticInterval,
+                          intensity: FeedbackPolicy.effectiveIntensity(base: request.profile.intensity, silenced: focused))
+        } else {
+            animator.cancel()
+            if duration > 0 { TrackpadHaptics.shared.play(duration: duration, interval: request.kind.hapticInterval) }
+        }
+        if decision.sound { CompletionSound.play() }
+        if !decision.light, duration > 0 {
+            let until = Date().addingTimeInterval(duration)
+            while Date() < until && !Task.isCancelled && pending.first?.kind != .approval {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            TrackpadHaptics.shared.stop()
+        }
+    }
+}
