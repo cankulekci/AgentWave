@@ -2,7 +2,7 @@
 
 This guide covers maintainer packaging. For a local install, use the [README](../README.md#install).
 
-There is no published binary release yet. The release workflow requires signing and notarization credentials before it can produce one.
+The app has a separate [private update channel](updates.md) using Ed25519-signed preview archives. The Developer ID and notarized DMG workflow described here still requires its signing credentials.
 
 ## Local builds
 
@@ -18,7 +18,7 @@ The first command builds for the current architecture. The second builds both Ap
 .build/CodexWave-<version>-local-unnotarized.dmg
 ```
 
-Without a signing identity, these builds are ad-hoc signed for local use. Supplying an identity without `--notarize` still produces a non-notarized build. Keep local packaging artifacts out of official releases.
+Without a signing identity, these builds are ad-hoc signed. Supplying an identity without `--notarize` still produces a non-notarized build. The private update publisher can package a verified universal app as a signed preview; local test DMGs remain outside the official release path.
 
 ## Signed packaging
 

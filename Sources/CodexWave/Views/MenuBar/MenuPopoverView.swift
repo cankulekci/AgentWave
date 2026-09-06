@@ -4,9 +4,11 @@ import CodexWaveCore
 
 struct MenuPopoverView: View {
     @ObservedObject private var state: AppState
+    @ObservedObject private var updates: UpdateManager
 
-    init(state: AppState) {
+    init(state: AppState, updates: UpdateManager) {
         self.state = state
+        self.updates = updates
     }
 
     var body: some View {
@@ -93,6 +95,10 @@ struct MenuPopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.caption)
+
+            Button("Check for Updates…") { updates.check() }
+                .disabled(!updates.canCheck || updates.isConnecting)
+                .controlSize(.small)
 
             Divider()
 

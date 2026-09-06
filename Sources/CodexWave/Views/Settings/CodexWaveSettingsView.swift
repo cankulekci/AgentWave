@@ -5,13 +5,15 @@ import CodexWaveCore
 struct CodexWaveSettingsView: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var loginItems: LoginItemManager
+    @ObservedObject private var updates: UpdateManager
     @State private var selectedPane: SettingsPane = .general
     @State private var profileAgent: WatchedAgent = .pi
     @State private var profileKind: SignalKind = .success
 
-    init(state: AppState, loginItems: LoginItemManager) {
+    init(state: AppState, loginItems: LoginItemManager, updates: UpdateManager) {
         self.state = state
         self.loginItems = loginItems
+        self.updates = updates
     }
 
     var body: some View {
@@ -27,6 +29,8 @@ struct CodexWaveSettingsView: View {
                 ActivitySettingsView(state: state)
             case .agents:
                 AgentSettingsView(state: state)
+            case .updates:
+                UpdatesSettingsView(updates: updates)
             }
         }
         .frame(width: 660, height: 570)

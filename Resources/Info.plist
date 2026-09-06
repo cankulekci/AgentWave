@@ -17,9 +17,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleVersion</key>
-    <string>13</string>
+    <string>14</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.3.1</string>
+    <string>1.4.0</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>LSUIElement</key>
@@ -36,5 +36,23 @@
     <string>Copyright © 2026 CodexWave contributors</string>
     <key>NSFocusStatusUsageDescription</key>
     <string>CodexWave can silence trackpad haptics and sounds while Focus is on.</string>
+    <key>SUFeedURL</key>
+    <string>https://api.github.com/repos/cankulekci/CodexWave/contents/appcast.xml?ref=updates</string>
+    <key>SUPublicEDKey</key>
+    <string>EQUClUEP8nhwNoRRBPil8lcAI9REwcCAS5uICmMh8WA=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <false/>
+    <key>SUAutomaticallyUpdate</key>
+    <false/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUSendProfileInfo</key>
+    <false/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUSignedFeedFailureExpirationInterval</key>
+    <integer>0</integer>
 </dict>
 </plist>

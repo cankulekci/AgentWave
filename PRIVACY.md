@@ -1,6 +1,6 @@
 # Privacy
 
-CodexWave runs locally. It has no account system, advertising, analytics, crash-reporting service, or app network client.
+CodexWave monitors activity locally, without advertising, analytics, or a crash-reporting service. Software updates contact GitHub as described below.
 
 ## What the app reads
 
@@ -15,6 +15,7 @@ Optional features read the ambient-light sensor and Focus state. Keyboard effect
 | macOS preferences for `com.codexwave.CodexWave` | Settings, signal profiles, and up to three recent signal records |
 | `~/Library/Application Support/CodexWave` | Temporary event files, active-session state, and a helper lock file |
 | macOS Notification Center | Delivered notifications, when enabled |
+| macOS Keychain | An optional GitHub update token, if you save one in Updates settings |
 
 A recent signal record contains its time, source, result, short agent or project label, and delivery explanation. Active-session metadata can include the agent, process ID and birth identity, event and turn-start times, owning application identifier, and a project-folder name limited to 80 characters.
 
@@ -57,6 +58,16 @@ defaults delete com.codexwave.CodexWave
 ```
 
 Move the remaining `CodexWave` folder in `~/Library/Application Support` to the Trash in Finder. A missing preferences domain or support folder means there is nothing to remove there.
+
+## Software updates
+
+The private update channel contacts GitHub to check repository access, read the update feed, and download a selected release. Daily checks are enabled by default and can be turned off in **Settings → Updates**. Installation requires your choice to install and restart.
+
+The app uses your existing GitHub CLI sign-in or an optional repository token stored in this Mac's Keychain. CLI credentials remain in memory during the check and are not copied to preferences or files. Saved tokens can be removed in Updates settings. Removing the app or its preferences does not automatically remove a saved Keychain token.
+
+GitHub receives normal connection information, including your IP address and authenticated GitHub identity. CodexWave does not send agent activity, project names, prompts, or a Sparkle system profile. Update preferences, the last check time, and a short status message stay in local preferences. Sparkle temporarily caches downloaded updates under the user's Library/Caches directory.
+
+Feeds and archives are verified against the public signing key embedded in the app. A failed signature stops the update. GitHub's release downloads may redirect to its asset storage; authentication is supplied to the GitHub API, and redirects use the operating system's HTTP handling.
 
 ## Development tools
 

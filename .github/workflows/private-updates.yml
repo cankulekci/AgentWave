@@ -1,0 +1,45 @@
+name: Publish private update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-update-channel
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish signed private update
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment: private-updates
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm private repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+      - name: Test
+        run: |
+          swift test --jobs 2
+          python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
+          python3 scripts/test-update-publishing.py
+      - name: Build universal app
+        run: ./build-app.sh --universal
+      - name: Sign and publish private preview
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          test -n "$SPARKLE_PRIVATE_KEY"
+          python3 scripts/publish-private-update.py

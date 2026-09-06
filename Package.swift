@@ -10,6 +10,9 @@ let package = Package(
         .executable(name: "CodexWave", targets: ["CodexWave"]),
         .executable(name: "codexwave-hook", targets: ["CodexWaveHook"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")
+    ],
     targets: [
         .target(
             name: "CodexWaveBridge",
@@ -25,7 +28,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "CodexWave",
-            dependencies: ["CodexWaveBridge", "CodexWaveCore"]
+            dependencies: ["CodexWaveBridge", "CodexWaveCore", .product(name: "Sparkle", package: "Sparkle")],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .executableTarget(
             name: "CodexWaveHook",

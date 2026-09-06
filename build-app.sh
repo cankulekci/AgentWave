@@ -9,6 +9,7 @@ HOOK_EXECUTABLE="$APP_DIR/Contents/MacOS/codexwave-hook"
 ENTITLEMENTS="$ROOT_DIR/Resources/CodexWave.entitlements"
 INFO_PLIST_SOURCE="$ROOT_DIR/Resources/Info.plist"
 APP_ICON_SOURCE="$ROOT_DIR/Resources/AppIcon.icns"
+SPARKLE_SOURCE="$BUILD_DIR/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 DIST_DIR="$ROOT_DIR/dist"
 
 UNIVERSAL=0
@@ -125,7 +126,30 @@ esac
 /usr/bin/install -m 0755 "$BUILT_HOOK_EXECUTABLE" "$HOOK_EXECUTABLE"
 /usr/bin/install -m 0644 "$INFO_PLIST_SOURCE" "$APP_DIR/Contents/Info.plist"
 /usr/bin/install -m 0644 "$APP_ICON_SOURCE" "$APP_DIR/Contents/Resources/AppIcon.icns"
+/usr/bin/install -m 0644 "$ROOT_DIR/Resources/Sparkle-LICENSE.txt" "$APP_DIR/Contents/Resources/Sparkle-LICENSE.txt"
+/bin/mkdir -p "$APP_DIR/Contents/Frameworks"
+[[ -d "$SPARKLE_SOURCE" ]] || fail "Sparkle framework was not resolved by SwiftPM"
+/usr/bin/ditto "$SPARKLE_SOURCE" "$APP_DIR/Contents/Frameworks/Sparkle.framework"
 /usr/bin/printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
+
+sign_sparkle() {
+    local framework="$APP_DIR/Contents/Frameworks/Sparkle.framework"
+    local code
+    local -a options
+    options=(--force --sign "${SIGN_IDENTITY:--}")
+    if [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
+        options+=(--options runtime --timestamp)
+    fi
+    for code in \
+        "$framework/Versions/B/Autoupdate" \
+        "$framework/Versions/B/Updater.app" \
+        "$framework/Versions/B/XPCServices/Downloader.xpc" \
+        "$framework/Versions/B/XPCServices/Installer.xpc" \
+        "$framework"; do
+        /usr/bin/codesign "${options[@]}" "$code"
+    done
+}
+sign_sparkle
 
 AD_HOC=0
 if [[ -z "$SIGN_IDENTITY" || "$SIGN_IDENTITY" == "-" ]]; then
@@ -152,7 +176,7 @@ verify_signatures() {
     local bundle="$1"
     /usr/bin/codesign --verify --strict --all-architectures --verbose=2 \
         "$bundle/Contents/MacOS/codexwave-hook"
-    /usr/bin/codesign --verify --strict --all-architectures --verbose=2 "$bundle"
+    /usr/bin/codesign --verify --deep --strict --all-architectures --verbose=2 "$bundle"
 }
 
 verify_universal_architectures() {

@@ -40,6 +40,7 @@ bash -n build-app.sh script/build_and_run.sh
 plutil -lint Resources/Info.plist Resources/CodexWave.entitlements
 swift test --jobs 2
 python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
+python3 scripts/test-update-publishing.py
 ./build-app.sh
 ```
 
@@ -68,3 +69,5 @@ When changing the app:
 GitHub Actions are pinned to commit hashes. Dependabot proposes grouped updates weekly; those updates follow the same checks as other pull requests.
 
 See [Privacy](PRIVACY.md) for data handling, [Security](SECURITY.md) for vulnerability reports, and [Releasing](docs/releasing.md) for signing and distribution.
+
+Sparkle is pinned in `Package.swift` and `Package.resolved`. The build script embeds its framework and signs nested helpers before signing the app. Keep the tools version and checksum in `scripts/fetch-sparkle-tools.py` aligned when updating Sparkle. See [Updates](docs/updates.md) for the private publication workflow.

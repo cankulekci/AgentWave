@@ -1,6 +1,6 @@
 # Using CodexWave
 
-CodexWave appears in the menu bar. Its menu shows active sessions, the three most recent signals, and controls for the keyboard pattern, intensity, and monitoring. Settings contains **General**, **Signals**, **Profiles**, **Activity**, and **Agents**.
+CodexWave appears in the menu bar. Its menu shows active sessions, the three most recent signals, and controls for the keyboard pattern, intensity, and monitoring. Settings contains **General**, **Signals**, **Profiles**, **Activity**, **Agents**, and **Updates**.
 
 ## Activity and results
 
@@ -98,6 +98,10 @@ Open **Last signal details** in the menu, or **Last signal** in Activity setting
 | Show macOS notifications | Requests notification permission and sends the agent, project name when available, and result to Notification Center. |
 
 **Mute reminders** in a session row affects that session only. It does not grant permission to the agent. macOS controls whether a notification request appears as a banner.
+
+## Software updates
+
+Choose **Check for Updates…** from the menu or **Settings → Updates**. Use your existing GitHub CLI sign-in or a saved repository token. The private channel can check daily; available updates are installed when you choose to restart. See [Updates](updates.md) for connection setup and troubleshooting.
 
 ## Troubleshooting
 

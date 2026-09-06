@@ -58,6 +58,9 @@ jobs:
       - name: Verify command wrapper
         run: python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
 
+      - name: Verify update publication rules
+        run: python3 scripts/test-update-publishing.py
+
       - name: Assemble native app bundle
         run: ./build-app.sh
 
