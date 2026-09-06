@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security reports
+    url: https://github.com/cankulekci/CodexWave/blob/main/SECURITY.md
+    about: Read the reporting process before sharing vulnerability details.

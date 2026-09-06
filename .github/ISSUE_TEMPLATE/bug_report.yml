@@ -1,30 +1,30 @@
 name: Bug report
-description: Report reproducible behavior in CodexWave.
+description: Something is not working as expected.
 body:
   - type: markdown
     attributes:
       value: >-
-        Remove prompts, responses, personal paths, and credentials from any
-        examples or logs. For sensitive reports, follow SECURITY.md.
+        Keep prompts, responses, personal paths, and credentials out of examples
+        and logs. For vulnerabilities, follow the security policy.
   - type: input
     id: version
     attributes:
       label: CodexWave version or commit
-      description: Include whether this is a source build or a downloaded release.
+      description: Include whether you built from source or installed a release.
     validations:
       required: true
   - type: input
     id: system
     attributes:
       label: Mac model and macOS version
-      description: Include Apple silicon or Intel; identify external keyboards separately.
+      placeholder: "MacBook Pro, M3, macOS 15.6"
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Steps to reproduce
-      description: For agent detection, include the agent version and launch mode, with private arguments removed.
+      description: For agent detection, include the agent version and how you launched it. Remove private arguments.
     validations:
       required: true
   - type: textarea
@@ -37,6 +37,6 @@ body:
     id: observed
     attributes:
       label: Observed behavior
-      description: Include relevant screenshots or short, redacted logs if helpful.
+      description: Screenshots or short logs can help. Remove private details first.
     validations:
       required: true
