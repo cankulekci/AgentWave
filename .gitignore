@@ -18,6 +18,8 @@ DerivedData/
 
 # Local agent/task state
 .pi/
+__pycache__/
+*.pyc
 
 # Release and signing material
 *.zip

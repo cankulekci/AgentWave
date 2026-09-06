@@ -4,6 +4,10 @@
 
 ### Added
 
+- A private GitHub update channel using Sparkle, signed feeds and archives, daily checks, and install/relaunch controls.
+- GitHub CLI sign-in and optional Keychain token storage for update access.
+- A private update publication workflow that requires passing CI on the current main commit.
+
 - Separate sessions with project labels, elapsed time, and status for simultaneous agent runs.
 - Claude Code integration for interactive turns, permission requests, and API failures.
 - Pi integration for interactive turn activity, with session restoration after app restart.
@@ -43,4 +47,4 @@
 - Added a feature-request form and simplified contribution, privacy, security, and pull-request guidance.
 - Added protected release tags, required native CI checks, and weekly grouped GitHub Actions updates.
 
-No packaged GitHub release has been published. These changes remain unreleased until a versioned release is created.
+Private preview updates use separate `preview-vX.Y.Z-bN` releases. Developer ID and notarized DMG releases follow the release guide.

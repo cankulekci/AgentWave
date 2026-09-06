@@ -12,6 +12,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case profiles = "Profiles"
     case activity = "Activity"
     case agents = "Agents"
+    case updates = "Updates"
 
     var id: String { rawValue }
 }

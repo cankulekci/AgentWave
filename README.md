@@ -23,7 +23,7 @@ CodexWave follows local coding agents from the macOS menu bar. It can pulse your
 
 ## Install
 
-No packaged release is available yet. Build from source with **macOS 14 or later**, **Swift 5.9 or later**, and **Xcode Command Line Tools**:
+Build from source with **macOS 14 or later**, **Swift 5.9 or later**, and **Xcode Command Line Tools**:
 
 ```sh
 git clone https://github.com/cankulekci/CodexWave.git
@@ -71,6 +71,12 @@ codexwave run -- /bin/sh -c 'make build && make check'
 
 Input, output, arguments, and exit status pass through to your terminal. Command text and output are not saved.
 
+## Updates
+
+Choose **Check for Updates…** in the menu, or open **Settings → Updates**. CodexWave can check daily and lets you choose when to install and restart.
+
+The current channel uses this private GitHub repository. It works with an existing GitHub CLI sign-in, or a repository token saved in Keychain. Update feeds and archives are signed with Ed25519 and verified by [Sparkle](https://sparkle-project.org). These private previews are not Apple-notarized releases. See [Updates](docs/updates.md) for setup and publication.
+
 ## Hardware
 
 Keyboard effects require a MacBook with a backlit built-in keyboard. External keyboards and per-key lighting are not supported. Haptics require a compatible trackpad; sound and notifications can be used without keyboard lighting.
@@ -79,7 +85,7 @@ Keyboard brightness uses Apple's private `CoreBrightness` framework. Support dep
 
 ## Privacy
 
-CodexWave runs locally, with no accounts, analytics, or app network requests. It keeps preferences, active-session metadata, and the three most recent signal records. Prompts, assistant responses, full project paths, and command output are not stored.
+Activity monitoring runs locally, without analytics. GitHub is contacted for update checks and downloads; agent activity is not sent with those requests. CodexWave keeps preferences, active-session metadata, and the three most recent signal records. Prompts, assistant responses, full project paths, and command output are not stored.
 
 Agent integrations are optional and removable from Settings. [Privacy](PRIVACY.md) describes the files they use and how to remove local data.
 
@@ -87,4 +93,4 @@ Agent integrations are optional and removable from Settings. [Privacy](PRIVACY.m
 
 Bug reports, hardware test results, and focused pull requests are welcome. Start with [Contributing](CONTRIBUTING.md); use the [security policy](SECURITY.md) for vulnerability reports.
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). Sparkle's [license and third-party notices](Resources/Sparkle-LICENSE.txt) are included with the app.

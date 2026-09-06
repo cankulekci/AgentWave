@@ -6,18 +6,23 @@ struct CodexWaveApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var state = AppState()
     @StateObject private var loginItems = LoginItemManager()
+    @StateObject private var updates = UpdateManager.shared
 
     var body: some Scene {
         MenuBarExtra("CodexWave", systemImage: state.menuIcon) {
-            MenuPopoverView(state: state)
+            MenuPopoverView(state: state, updates: updates)
         }
         .menuBarExtraStyle(.window)
         .commands {
             SignalCommands(state: state)
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.check() }
+                    .disabled(!updates.canCheck || updates.isConnecting)
+            }
         }
 
         Settings {
-            CodexWaveSettingsView(state: state, loginItems: loginItems)
+            CodexWaveSettingsView(state: state, loginItems: loginItems, updates: updates)
         }
     }
 }
@@ -44,6 +49,7 @@ private struct SignalCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        UpdateManager.shared.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
