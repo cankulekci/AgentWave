@@ -66,11 +66,15 @@ struct MenuPopoverView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if state.isAgentRunning {
-                ActiveSessionRow(
-                    summary: state.activeAgentSummary,
-                    elapsedText: state.elapsedText
-                )
+            if !state.sessions.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(state.sessions) { session in
+                            SessionRow(session: session) { state.acknowledgeApproval(session.id) }
+                        }
+                    }
+                }
+                .frame(maxHeight: min(230, CGFloat(state.sessions.count) * 70))
             }
 
             if state.recent.isEmpty, !state.isAgentRunning {
@@ -78,10 +82,17 @@ struct MenuPopoverView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(state.recent.prefix(state.isAgentRunning ? 2 : 3)) { record in
+                ForEach(state.recent.prefix(3)) { record in
                     CompletionRow(record: record, compact: true)
                 }
             }
+
+            DisclosureGroup("Last signal details") {
+                Text(state.lastDeliveryNote)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.caption)
 
             Divider()
 
@@ -103,39 +114,41 @@ struct MenuPopoverView: View {
             .controlSize(.small)
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 350)
     }
 }
 
-private struct ActiveSessionRow: View {
-    let summary: String
-    let elapsedText: String
+private struct SessionRow: View {
+    let session: ActivitySession
+    let acknowledge: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            Image(systemName: SignalVisuals.symbol(for: .running))
-                .foregroundStyle(SignalVisuals.color(for: .running))
+            Image(systemName: SignalVisuals.symbol(for: session.kind))
+                .foregroundStyle(SignalVisuals.color(for: session.kind))
                 .frame(width: 15)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Running")
-                        .font(.caption.weight(.semibold))
-                    Text("Live")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(session.title).font(.caption.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(elapsedText.isEmpty ? "Now" : elapsedText)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(session.elapsed(at: context.date))
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
-
-                Text(summary)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack {
+                    Text(session.kind.title).font(.caption2).foregroundStyle(.secondary)
+                    if session.kind != .approval {
+                        Text(session.startedAt, style: .time).font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    if session.kind == .approval {
+                        Spacer()
+                        Button(session.reminderAcknowledged ? "Muted" : "Mute reminders", action: acknowledge)
+                            .font(.caption2).buttonStyle(.link).disabled(session.reminderAcknowledged)
+                    }
+                }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }

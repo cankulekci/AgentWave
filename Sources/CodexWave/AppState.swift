@@ -33,6 +33,22 @@ final class AppState: ObservableObject {
     @Published var enabledAgentIDs: Set<String> = Set(WatchedAgent.defaultEnabled.map(\.rawValue))
     @Published var activeAgentCounts: [WatchedAgent: Int] = [:]
 
+    @Published var sessions: [ActivitySession] = []
+    @Published var lastDeliveryNote = "No signals yet."
+    @Published var claudeInstalled = false
+    @Published var claudeMessage = ""
+    @Published var cliMessage = ""
+    @Published var notificationStatus = "Not requested"
+    @Published var notificationsEnabled = false
+    @Published var groupCompletions = true
+    @Published var silenceForegroundSound = false
+    @Published var approvalReminders = false
+    @Published var profiles: [String: SignalProfile] = [:]
+    let tracker = ActivityTracker()
+    let feedback = FeedbackCoordinator()
+    private var maintenanceTimer: Timer?
+    private var lastReminders: [String: Date] = [:]
+
     let watcher = CodexProcessWatcher()
     let backlight = KeyboardBacklightController()
     let animator = AnimationEngine()
@@ -42,69 +58,41 @@ final class AppState: ObservableObject {
     private let notifyListener = NotifyListener()
     private var cancellables = Set<AnyCancellable>()
     private var runStartedAt: Date?
-    private var lastCodexNotify: (date: Date, kind: SignalKind, subject: String)?
-    private var processAgentCounts: [WatchedAgent: Int] = [:]
-    private var lifecycleProcessIDs: [WatchedAgent: Set<Int32>] = [:]
-    private var lifecycleProjects: [WatchedAgent: [Int32: String]] = [:]
-    private var signalGeneration: UInt64 = 0
     private var ambientTimer: Timer?
     private var elapsedTimer: Timer?
     private var iconResetTimer: Timer?
 
     init() {
         animator.controller = backlight
-        animator.onPlayFinished = { [weak self] in
-            self?.resumeRunningWaveIfNeeded()
-        }
-
-        watcher.onActivityChanged = { [weak self] counts in
+        feedback.animator = animator
+        feedback.backlight = backlight
+        feedback.isAgentEnabled = { [weak self] in self?.isAgentEnabled($0) ?? false }
+        feedback.isFocused = { [weak self] in self?.isSilenced ?? false }
+        feedback.onIdle = { [weak self] in self?.resumeRunningWaveIfNeeded() }
+        feedback.onRecord = { [weak self] in self?.record($0) }
+        feedback.onStatus = { [weak self] kind, title, note, lux in
             guard let self else { return }
-            self.processAgentCounts = counts
-            self.refreshCombinedActivity()
+            self.lastKind = kind
+            self.lastCompletion = Date()
+            self.lastDeliveryNote = note
+            self.currentLux = lux
+            self.lastRunSkipped = note.contains("Keyboard signal skipped")
+            self.statusMessage = title
+            if kind == .success || kind == .ended { self.scheduleIconReset(for: kind) }
         }
-
-        watcher.onStarted = { [weak self] _ in
-            guard let self else { return }
-            self.lastRunSkipped = false
-            self.lastKind = .running
-            if self.runningGlowEnabled, !self.animator.isAnimating {
-                self.animator.playLoopingWave(intensity: self.liveIntensity(silenced: self.isSilenced))
-            }
+        tracker.onChange = { [weak self] sessions in
+            self?.sessions = sessions
+            self?.refreshCombinedActivity()
         }
-
-        watcher.onFinished = { [weak self] agent in
-            guard let self else { return }
-            if agent == .codex {
-                if let notify = self.lastCodexNotify,
-                   CompletionDebounce.shouldIgnoreProcessExit(lastNotify: notify.date) {
-                    self.statusMessage = self.statusMessage(
-                        for: notify.kind,
-                        source: .notify,
-                        subject: notify.subject
-                    )
-                    self.lastKind = notify.kind
-                    self.lastCodexNotify = nil
-                    self.logger.log("process exit ignored after matching recent notify outcome")
-                    // Notify already played the cue; don't leave the running wave looping.
-                    if self.animator.isLooping {
-                        self.animator.cancel()
-                    }
-                    return
-                }
-                self.lastCodexNotify = nil
-            }
-
-            self.playOutcome(
-                kind: .ended,
-                source: .process,
-                detail: "\(agent.displayName) ended",
-                respectSmartLight: true,
-                subject: agent.displayName,
-                requiredAgent: agent
-            )
+        tracker.onOutcome = { [weak self] session, kind in
+            self?.playOutcome(kind: kind, source: session.source, detail: session.title,
+                              respectSmartLight: true, subject: session.title,
+                              requiredAgent: session.agent, ownerBundleID: session.ownerBundleID)
         }
+        watcher.onSnapshot = { [weak self] snapshot in self?.tracker.apply(snapshot) }
 
         loadSettings()
+        loadFeatureSettings()
         if respectFocus {
             focus.requestAuthorizationIfNeeded()
         }
@@ -147,6 +135,12 @@ final class AppState: ObservableObject {
         startAmbientLightTimer()
         refreshHookStatus()
         refreshPiHookStatus()
+        refreshClaudeStatus()
+        startMaintenance()
+        Task { [weak self] in
+            guard let self else { return }
+            self.notificationStatus = await self.feedback.notifications.refreshStatus()
+        }
         notifyListener.start { [weak self] event in
             self?.handleNotify(event)
         }
@@ -171,22 +165,8 @@ final class AppState: ObservableObject {
     }
 
     var activeAgentSummary: String {
-        let active = WatchedAgent.allCases.filter { activeAgentCounts[$0, default: 0] > 0 }
-        guard !active.isEmpty else { return "No active agents" }
-        if active.count == 1, let agent = active.first {
-            let count = activeAgentCounts[agent, default: 0]
-            if count == 1,
-               let project = lifecycleProjects[agent]?.values.first {
-                return "\(agent.displayName) · \(project)"
-            }
-            if count > 1 {
-                return agent.usesLifecycleSignals
-                    ? "\(agent.displayName) · \(count) sessions"
-                    : agent.displayName
-            }
-            return agent.displayName
-        }
-        return "\(active.count) agents active"
+        if sessions.count == 1 { return sessions[0].title }
+        return sessions.isEmpty ? "No active jobs" : "\(sessions.count) active jobs"
     }
 
     var hasAmbientReading: Bool {
@@ -195,6 +175,7 @@ final class AppState: ObservableObject {
 
     var menuIcon: String {
         if !isWatching { return "pause.circle" }
+        if sessions.contains(where: { $0.kind == .approval }) { return "exclamationmark.triangle" }
         if isAgentRunning { return "waveform" }
         switch lastKind {
         case .skipped: return "keyboard.badge.eye"
@@ -245,11 +226,10 @@ final class AppState: ObservableObject {
                 self?.handleNotify(event)
             }
         } else {
-            signalGeneration &+= 1
-            lastCodexNotify = nil
-            processAgentCounts = [:]
-            lifecycleProcessIDs = [:]
-            lifecycleProjects = [:]
+            feedback.clear()
+            tracker.reset()
+            lastReminders = [:]
+            lastDeliveryNote = "Monitoring paused. Incoming events will not signal."
             watcher.stop()
             animator.cancel()
             isAgentRunning = false
@@ -279,8 +259,8 @@ final class AppState: ObservableObject {
             enabledAgentIDs.insert(agent.rawValue)
         } else {
             enabledAgentIDs.remove(agent.rawValue)
-            lifecycleProcessIDs.removeValue(forKey: agent)
-            lifecycleProjects.removeValue(forKey: agent)
+            tracker.disable(agent)
+            feedback.remove(agent: agent)
         }
         UserDefaults.standard.set(Array(enabledAgentIDs), forKey: "enabledAgents")
         applyEnabledAgentsToWatcher()
@@ -450,204 +430,49 @@ final class AppState: ObservableObject {
 
     private func handleNotify(_ event: CodexNotifyEvent) {
         guard isWatching, isAgentEnabled(event.agent) else {
-            logger.log("notify ignored while paused or agent disabled")
+            lastDeliveryNote = isWatching ? "Event ignored: this agent is disabled." : "Event ignored: monitoring is paused."
             return
         }
-
-        if event.isLifecycleSignal {
-            handleLifecycleNotify(event)
-            return
-        }
-
-        guard event.agent == .codex else {
-            logger.error("Ignored a non-lifecycle notification from \(event.agent.rawValue)")
-            return
-        }
-
-        let subject = event.project.map { "Codex · \($0)" } ?? "Codex"
-        lastCodexNotify = (Date(), event.kind, subject)
-        logger.log("notify \(event.type) kind=\(event.kind.rawValue)")
-        playOutcome(
-            kind: event.kind,
-            source: .notify,
-            detail: event.summary,
-            respectSmartLight: true,
-            subject: subject,
-            requiredAgent: .codex
-        )
-    }
-
-    private func handleLifecycleNotify(_ event: CodexNotifyEvent) {
-        guard let processID = event.processID else { return }
-        let subject = event.project.map { "\(event.agent.displayName) · \($0)" }
-            ?? event.agent.displayName
-
-        switch event.kind {
-        case .running:
-            guard lifecycleStartIsCurrent(event) else {
-                if let stateURL = CodexNotifyHook.activeStateURL(
-                    agent: event.agent,
-                    processID: processID
-                ) {
-                    try? FileManager.default.removeItem(at: stateURL)
-                }
-                logger.log("Ignored stale \(event.agent.rawValue) lifecycle start pid=\(processID)")
-                return
-            }
-            let inserted = lifecycleProcessIDs[event.agent, default: []].insert(processID).inserted
-            guard inserted else { return }
-            if let project = event.project {
-                lifecycleProjects[event.agent, default: [:]][processID] = project
-            }
-            lastRunSkipped = false
-            lastKind = .running
-            refreshCombinedActivity()
-            if runningGlowEnabled, !animator.isAnimating {
-                animator.playLoopingWave(intensity: liveIntensity(silenced: isSilenced))
-            }
-            logger.log("\(event.agent.rawValue) lifecycle started pid=\(processID)")
-
-        case .success, .ended, .failure:
-            lifecycleProcessIDs[event.agent]?.remove(processID)
-            lifecycleProjects[event.agent]?.removeValue(forKey: processID)
-            if lifecycleProcessIDs[event.agent]?.isEmpty == true {
-                lifecycleProcessIDs.removeValue(forKey: event.agent)
-                lifecycleProjects.removeValue(forKey: event.agent)
-            }
-            refreshCombinedActivity()
-            logger.log("\(event.agent.rawValue) lifecycle settled pid=\(processID)")
-            playOutcome(
-                kind: event.kind,
-                source: .notify,
-                detail: event.summary,
-                respectSmartLight: true,
-                subject: subject,
-                requiredAgent: event.agent
-            )
-
-        case .approval, .skipped:
-            logger.error("Ignored unsupported lifecycle state \(event.kind.rawValue)")
-        }
-    }
-
-    private func lifecycleStartIsCurrent(_ event: CodexNotifyEvent) -> Bool {
-        guard let processID = event.processID,
-              let stateURL = CodexNotifyHook.activeStateURL(
-                  agent: event.agent,
-                  processID: processID
-              ),
-              let stateJSON = try? String(contentsOf: stateURL, encoding: .utf8),
-              let stateEvent = CodexNotifyEvent.parse(json: stateJSON),
-              stateEvent.agent == event.agent,
-              stateEvent.processID == processID,
-              stateEvent.kind == .running else {
-            return false
-        }
-        return LifecycleActivityPolicy.shouldRemainActive(
-            agent: event.agent,
-            processID: processID,
-            processAlive: Self.isProcessAlive(processID),
-            stateFileExists: FileManager.default.fileExists(atPath: stateURL.path),
-            expectedProcessStartIdentifier: stateEvent.processStartIdentifier,
-            currentProcessStartIdentifier: ProcessIdentity.startIdentifier(processID: processID)
-        )
+        tracker.receive(event)
     }
 
     private func refreshCombinedActivity() {
-        var combined = processAgentCounts
-        if isWatching {
-            for (agent, processIDs) in lifecycleProcessIDs where isAgentEnabled(agent) {
-                combined[agent, default: 0] += processIDs.count
-            }
-        }
-        combined = combined.filter { $0.value > 0 && isAgentEnabled($0.key) }
-
-        activeAgentCounts = combined
-        isAgentRunning = !combined.isEmpty
-
-        if combined.isEmpty {
+        activeAgentCounts = sessions.reduce(into: [:]) { $0[$1.agent, default: 0] += 1 }
+        isAgentRunning = !sessions.isEmpty
+        if sessions.isEmpty {
             runStartedAt = nil
             stopElapsedTimer()
             elapsedText = ""
-            if animator.isLooping {
-                animator.cancel()
-            }
-            if isWatching, lastKind == .running {
+            if animator.isLooping { animator.cancel() }
+            if isWatching, lastKind == .running || lastKind == .approval {
                 lastKind = nil
                 statusMessage = "Watching for agents..."
             }
         } else {
             if runStartedAt == nil {
-                runStartedAt = Date()
+                runStartedAt = sessions.map(\.startedAt).min()
                 startElapsedTimer()
             }
-            guard isAgentRunning else { return }
             updateRunningStatus()
+            if runningGlowEnabled, !feedback.isBusy, !animator.isAnimating,
+               !sessions.contains(where: { $0.kind == .approval }) {
+                animator.playLoopingWave(intensity: liveIntensity(silenced: isSilenced))
+            }
         }
     }
 
-    private func playOutcome(
-        kind: SignalKind,
-        source: SignalSource,
-        detail: String,
-        respectSmartLight: Bool,
-        subject: String,
-        requiredAgent: WatchedAgent? = nil
-    ) {
-        signalGeneration &+= 1
-        let requestedGeneration = signalGeneration
-        Task { [weak self] in
-            guard let self else { return }
-            let rawReading = await self.backlight.getAmbientLightLux()
-            guard requestedGeneration == self.signalGeneration else { return }
-            guard source == .test || self.isWatching else { return }
-            if let requiredAgent, !self.isAgentEnabled(requiredAgent) { return }
-            let reading = rawReading.isFinite ? rawReading : -1
-            self.currentLux = reading
-
-            if respectSmartLight, kind != .approval, !self.shouldPlayAnimation(lux: reading) {
-                self.statusMessage = "Skipped: ambient reading exceeded the threshold."
-                self.lastRunSkipped = true
-                self.lastKind = .skipped
-                self.lastCompletion = Date()
-                self.record(CompletionRecord(kind: .skipped, source: source, detail: detail))
-                return
-            }
-
-            self.lastRunSkipped = false
-            self.lastKind = kind
-            if source != .test {
-                self.lastCompletion = Date()
-            }
-            self.statusMessage = self.statusMessage(for: kind, source: source, subject: subject)
-
-            let silenced = self.isSilenced
-            let intensity = FeedbackPolicy.effectiveIntensity(base: self.intensity, silenced: silenced)
-            let pattern = AnimationPattern.forSignal(kind, user: self.selectedPattern)
-            let haptic = silenced ? 0 : self.hapticSeconds * kind.hapticDurationFactor
-
-            self.animator.play(
-                pattern,
-                hapticDuration: haptic,
-                hapticInterval: kind.hapticInterval,
-                intensity: intensity
-            )
-
-            if self.soundEnabled, !silenced, kind != .skipped {
-                CompletionSound.play()
-            }
-
-            if source != .test {
-                self.record(CompletionRecord(kind: kind, source: source, detail: detail))
-            }
-            if kind == .success || kind == .ended {
-                self.scheduleIconReset(for: kind)
-            }
-        }
+    func playOutcome(kind: SignalKind, source: SignalSource, detail: String,
+                     respectSmartLight: Bool, subject: String, requiredAgent: WatchedAgent? = nil,
+                     ownerBundleID: String? = nil, record: Bool = true) {
+        updateFeedbackSettings()
+        let profile = resolvedProfile(agent: requiredAgent, kind: kind)
+        feedback.submit(FeedbackRequest(kind: kind, source: source, subject: subject, detail: detail,
+            agent: requiredAgent, ownerBundleID: ownerBundleID, profile: profile,
+            respectSmartLight: respectSmartLight, record: record))
     }
 
     private func resumeRunningWaveIfNeeded() {
-        guard isWatching, isAgentRunning else { return }
+        guard isWatching, isAgentRunning, !feedback.isBusy, !sessions.contains(where: { $0.kind == .approval }) else { return }
         lastKind = .running
         updateRunningStatus()
         guard runningGlowEnabled else { return }
@@ -693,7 +518,6 @@ final class AppState: ObservableObject {
     }
 
     private func updateElapsed() {
-        pruneStaleLifecycleSessions()
         guard let runStartedAt else {
             elapsedText = ""
             return
@@ -705,74 +529,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func pruneStaleLifecycleSessions() {
-        let fileManager = FileManager.default
-        var liveProcesses: [WatchedAgent: Set<Int32>] = [:]
-        for (agent, processIDs) in lifecycleProcessIDs {
-            let live = Set(processIDs.filter { processID in
-                guard let stateURL = CodexNotifyHook.activeStateURL(
-                    agent: agent,
-                    processID: processID
-                ) else {
-                    return false
-                }
-                let stateEvent = (try? String(contentsOf: stateURL, encoding: .utf8))
-                    .flatMap(CodexNotifyEvent.parse(json:))
-                return LifecycleActivityPolicy.shouldRemainActive(
-                    agent: agent,
-                    processID: processID,
-                    processAlive: Self.isProcessAlive(processID),
-                    stateFileExists: fileManager.fileExists(atPath: stateURL.path),
-                    expectedProcessStartIdentifier: stateEvent?.processStartIdentifier,
-                    currentProcessStartIdentifier: ProcessIdentity.startIdentifier(processID: processID)
-                )
-            })
-            if !live.isEmpty {
-                liveProcesses[agent] = live
-            }
-            for processID in processIDs.subtracting(live) {
-                if let url = CodexNotifyHook.activeStateURL(agent: agent, processID: processID) {
-                    try? fileManager.removeItem(at: url)
-                }
-            }
-        }
-        guard liveProcesses != lifecycleProcessIDs else { return }
-        var liveProjects: [WatchedAgent: [Int32: String]] = [:]
-        for (agent, projects) in lifecycleProjects {
-            let liveIDs = liveProcesses[agent] ?? []
-            let filtered = projects.filter { liveIDs.contains($0.key) }
-            if !filtered.isEmpty {
-                liveProjects[agent] = filtered
-            }
-        }
-        lifecycleProjects = liveProjects
-        lifecycleProcessIDs = liveProcesses
-        refreshCombinedActivity()
-    }
-
-    private static func isProcessAlive(_ processID: Int32) -> Bool {
-        if Darwin.kill(processID, 0) == 0 {
-            return true
-        }
-        return errno == EPERM
-    }
-
     private func updateRunningStatus() {
-        let suffix = elapsedText.isEmpty ? "" : " · \(elapsedText)"
-        statusMessage = "\(activeAgentSummary) running\(suffix)"
-    }
-
-    private func statusMessage(for kind: SignalKind, source: SignalSource, subject: String) -> String {
-        if source == .test {
-            return "Testing \(selectedPattern.displayName)"
-        }
-        switch kind {
-        case .success: return "\(subject) completed"
-        case .ended: return "\(subject) ended"
-        case .failure: return "\(subject) reported a failure"
-        case .approval: return "\(subject) needs approval"
-        case .skipped: return "Signal skipped"
-        case .running: return "\(subject) running"
+        let waiting = sessions.filter { $0.kind == .approval }.count
+        if waiting > 0 {
+            statusMessage = waiting == 1 ? "1 job needs approval" : "\(waiting) jobs need approval"
+        } else {
+            let suffix = elapsedText.isEmpty ? "" : " · \(elapsedText)"
+            statusMessage = "\(activeAgentSummary) running\(suffix)"
         }
     }
 
@@ -852,7 +615,118 @@ final class AppState: ObservableObject {
         }
         if let saved = UserDefaults.standard.array(forKey: "enabledAgents") as? [String] {
             enabledAgentIDs = Set(saved)
+            if UserDefaults.standard.object(forKey: "commandAgentAdded") == nil {
+                enabledAgentIDs.insert(WatchedAgent.command.rawValue)
+                UserDefaults.standard.set(true, forKey: "commandAgentAdded")
+            }
         }
+    }
+
+    private func loadFeatureSettings() {
+        let defaults = UserDefaults.standard
+        for key in ["notificationsEnabled", "groupCompletions", "silenceForegroundSound", "approvalReminders"] {
+            guard defaults.object(forKey: key) != nil else { continue }
+            switch key {
+            case "notificationsEnabled": notificationsEnabled = defaults.bool(forKey: key)
+            case "groupCompletions": groupCompletions = defaults.bool(forKey: key)
+            case "silenceForegroundSound": silenceForegroundSound = defaults.bool(forKey: key)
+            default: approvalReminders = defaults.bool(forKey: key)
+            }
+        }
+        if let data = defaults.data(forKey: "signalProfiles"),
+           let saved = try? JSONDecoder().decode([String: SignalProfile].self, from: data) { profiles = saved }
+        persist($notificationsEnabled.dropFirst(), key: "notificationsEnabled")
+        persist($groupCompletions.dropFirst(), key: "groupCompletions")
+        persist($silenceForegroundSound.dropFirst(), key: "silenceForegroundSound")
+        persist($approvalReminders.dropFirst(), key: "approvalReminders")
+        $notificationsEnabled.dropFirst().sink { [weak self] enabled in
+            guard enabled else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.notificationStatus = await self.feedback.notifications.authorize()
+            }
+        }.store(in: &cancellables)
+    }
+
+    func resolvedProfile(agent: WatchedAgent?, kind: SignalKind) -> SignalProfile {
+        if let agent, let profile = profiles[SignalProfile.key(agent: agent, kind: kind)] { return profile }
+        return SignalProfile(pattern: AnimationPattern.forSignal(kind, user: selectedPattern), sound: soundEnabled,
+            hapticDuration: hapticSeconds * kind.hapticDurationFactor, intensity: intensity)
+    }
+
+    func saveProfile(_ profile: SignalProfile?, agent: WatchedAgent, kind: SignalKind) {
+        profiles[SignalProfile.key(agent: agent, kind: kind)] = profile
+        if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "signalProfiles") }
+    }
+
+    func previewProfile(agent: WatchedAgent, kind: SignalKind) {
+        playOutcome(kind: kind, source: .test, detail: "Profile preview", respectSmartLight: false,
+                    subject: agent.displayName, requiredAgent: agent)
+    }
+
+    private func updateFeedbackSettings() {
+        feedback.groupCompletions = groupCompletions
+        feedback.silenceForegroundSound = silenceForegroundSound
+        feedback.notificationsEnabled = notificationsEnabled
+        feedback.ambientEnabled = ambientLightEnabled
+        feedback.ambientThreshold = ambientLightThreshold
+    }
+
+    private func startMaintenance() {
+        maintenanceTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isWatching else { return }
+                self.notifyListener.restoreActiveEvents { [weak self] in self?.handleNotify($0) }
+                self.tracker.prune()
+                guard self.approvalReminders else { return }
+                let now = Date()
+                for session in self.sessions where session.reminderIsDue(at: now, interval: 60) {
+                    guard self.lastReminders[session.id].map({ now.timeIntervalSince($0) < 60 }) != true else { continue }
+                    self.lastReminders[session.id] = now
+                    self.playOutcome(kind: .approval, source: .notify, detail: session.title,
+                        respectSmartLight: true, subject: session.title, requiredAgent: session.agent,
+                        ownerBundleID: session.ownerBundleID, record: false)
+                }
+                self.lastReminders = self.lastReminders.filter { id, _ in self.sessions.contains { $0.id == id && $0.kind == .approval } }
+            }
+        }
+        maintenanceTimer?.tolerance = 0.5
+    }
+
+    func acknowledgeApproval(_ id: String) { tracker.acknowledge(id) }
+
+    func refreshClaudeStatus() {
+        claudeInstalled = ClaudeLifecycleHook.isInstalled(try? Data(contentsOf: ClaudeLifecycleHook.settingsURL), hookPath: hookPath)
+    }
+
+    func setClaudeIntegration(installed: Bool) {
+        do {
+            try ClaudeLifecycleHook.update(hookPath: hookPath, install: installed)
+            claudeMessage = installed ? "Installed. Restart existing Claude sessions to load the hooks." : "Removed. Other hooks were preserved."
+        } catch { claudeMessage = "Could not change Claude integration: \(error.localizedDescription)" }
+        refreshClaudeStatus()
+    }
+
+    var cliPath: String {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codexwave").path
+    }
+
+    func installCommandHelper() {
+        do {
+            let url = URL(fileURLWithPath: cliPath)
+            let fm = FileManager.default
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? fm.destinationOfSymbolicLink(atPath: url.path)) == hookPath {
+                cliMessage = "Command helper is installed at \(cliPath)."
+                return
+            }
+            guard !fm.fileExists(atPath: url.path), (try? fm.attributesOfItem(atPath: url.path)) == nil else {
+                cliMessage = "An unrelated file exists at \(cliPath). It was left unchanged."
+                return
+            }
+            try fm.createSymbolicLink(atPath: url.path, withDestinationPath: hookPath)
+            cliMessage = "Installed at \(cliPath). Use the full path if ~/.local/bin is not on PATH."
+        } catch { cliMessage = "Could not install command helper: \(error.localizedDescription)" }
     }
 
     private func persist<T>(_ publisher: some Publisher<T, Never>, key: String) {

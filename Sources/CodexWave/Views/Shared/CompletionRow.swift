@@ -36,6 +36,7 @@ struct CompletionRow: View {
                     .lineLimit(compact ? 1 : 2)
             }
         }
+        .help(record.deliveryNote ?? "")
         .accessibilityElement(children: .combine)
     }
 

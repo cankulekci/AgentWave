@@ -51,19 +51,22 @@ public struct CompletionRecord: Identifiable, Codable, Equatable, Sendable {
     public var kind: SignalKind
     public var source: SignalSource
     public var detail: String
+    public var deliveryNote: String?
 
     public init(
         id: UUID = UUID(),
         date: Date = Date(),
         kind: SignalKind,
         source: SignalSource,
-        detail: String
+        detail: String,
+        deliveryNote: String? = nil
     ) {
         self.id = id
         self.date = date
         self.kind = kind
         self.source = source
         self.detail = detail
+        self.deliveryNote = deliveryNote
     }
 }
 

@@ -5,6 +5,9 @@ import CodexWaveCore
 struct CodexWaveSettingsView: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var loginItems: LoginItemManager
+    @State private var selectedPane: SettingsPane = .general
+    @State private var profileAgent: WatchedAgent = .pi
+    @State private var profileKind: SignalKind = .success
 
     init(state: AppState, loginItems: LoginItemManager) {
         self.state = state
@@ -12,18 +15,21 @@ struct CodexWaveSettingsView: View {
     }
 
     var body: some View {
-        TabView {
-            GeneralSettingsView(state: state, loginItems: loginItems)
-                .tabItem { Label("General", systemImage: "gearshape") }
-
-            SignalSettingsView(state: state)
-                .tabItem { Label("Signals", systemImage: "waveform.path.ecg") }
-
-            AgentSettingsView(state: state)
-                .tabItem { Label("Agents", systemImage: "terminal") }
+        SettingsPaneContainer(selection: $selectedPane) {
+            switch selectedPane {
+            case .general:
+                GeneralSettingsView(state: state, loginItems: loginItems)
+            case .signals:
+                SignalSettingsView(state: state)
+            case .profiles:
+                SignalProfilesView(state: state, agent: $profileAgent, kind: $profileKind)
+            case .activity:
+                ActivitySettingsView(state: state)
+            case .agents:
+                AgentSettingsView(state: state)
+            }
         }
-        .frame(width: 620, height: 470)
-        .scenePadding()
+        .frame(width: 660, height: 570)
     }
 }
 
@@ -37,9 +43,15 @@ private struct GeneralSettingsView: View {
                 Toggle("Open CodexWave at login", isOn: loginItemBinding)
 
                 if let message = loginItems.message {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(loginItems.status == .requiresApproval ? .orange : .secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if loginItems.status == .requiresApproval {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                        Text(message)
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
                 }
 
                 if loginItems.status == .requiresApproval {
@@ -74,7 +86,7 @@ private struct GeneralSettingsView: View {
                 .disabled(state.recent.isEmpty)
             }
         }
-        .formStyle(.grouped)
+        .settingsFormAppearance()
         .onAppear { loginItems.refresh() }
     }
 
@@ -106,8 +118,10 @@ private struct SignalSettingsView: View {
                     Text("Intensity")
                 } minimumValueLabel: {
                     Text("Low")
+                        .foregroundStyle(SettingsPalette.secondaryText)
                 } maximumValueLabel: {
                     Text("\(Int((state.intensity * 100).rounded()))%")
+                        .foregroundStyle(SettingsPalette.secondaryText)
                 }
                 .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
 
@@ -124,8 +138,10 @@ private struct SignalSettingsView: View {
                         Text("Haptic duration")
                     } minimumValueLabel: {
                         Text("0.5s")
+                        .foregroundStyle(SettingsPalette.secondaryText)
                     } maximumValueLabel: {
                         Text(String(format: "%.1fs", state.hapticDuration))
+                        .foregroundStyle(SettingsPalette.secondaryText)
                     }
                     .accessibilityValue(String(format: "%.1f seconds", state.hapticDuration))
                 }
@@ -143,14 +159,16 @@ private struct SignalSettingsView: View {
                         Text("Threshold")
                     } minimumValueLabel: {
                         Text("50")
+                        .foregroundStyle(SettingsPalette.secondaryText)
                     } maximumValueLabel: {
                         Text("\(Int(state.ambientLightThreshold))")
+                        .foregroundStyle(SettingsPalette.secondaryText)
                     }
                     .accessibilityValue("\(Int(state.ambientLightThreshold))")
                 }
             }
         }
-        .formStyle(.grouped)
+        .settingsFormAppearance()
     }
 }
 
@@ -164,9 +182,21 @@ private struct AgentSettingsView: View {
                 ForEach(WatchedAgent.allCases) { agent in
                     Toggle(agent.settingsLabel, isOn: enabledBinding(for: agent))
                 }
-                Text("Idle interactive terminals are ignored. Pi uses lifecycle events; other agents are shown as running only for explicit one-shot commands.")
+                Text("Idle interactive terminals are ignored. Pi and integrated Claude sessions report activity events. Other agents use explicit one-shot commands.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Claude activity integration") {
+                LabeledContent("Status", value: state.claudeInstalled ? "Installed" : "Not installed")
+                Text("Tracks interactive work, permission prompts, response endings, and reported API failures. Existing hooks are preserved.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(state.claudeInstalled ? "Remove Claude Integration" : "Install Claude Integration") {
+                    state.setClaudeIntegration(installed: !state.claudeInstalled)
+                }
+                if !state.claudeMessage.isEmpty {
+                    Text(state.claudeMessage).font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             Section("Pi activity integration") {
@@ -238,8 +268,9 @@ private struct AgentSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .settingsFormAppearance()
         .onAppear {
+            state.refreshClaudeStatus()
             state.refreshPiHookStatus()
             state.refreshHookStatus()
         }

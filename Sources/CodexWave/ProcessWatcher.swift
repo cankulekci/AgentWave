@@ -6,100 +6,49 @@ import Foundation
 private final class AgentProcessScanner: @unchecked Sendable {
     private let watcher = ProcessWatcher()
 
-    func snapshot(enabledAgents: Set<WatchedAgent>) -> [Int32: WatchedAgent] {
-        var result: [Int32: WatchedAgent] = [:]
+    func snapshot(enabledAgents: Set<WatchedAgent>) -> [ProcessSessionSnapshot] {
+        var result: [ProcessSessionSnapshot] = []
         watcher.enumerateProcesses { pid, path, arguments, _ in
-            guard let agent = AgentProcessMatcher.matchedAgent(
-                path: path,
-                arguments: arguments,
-                enabled: enabledAgents
-            ) else { return }
-            result[pid] = agent
+            guard let agent = AgentProcessMatcher.matchedAgent(path: path, arguments: arguments, enabled: enabledAgents),
+                  let birth = ProcessIdentity.startIdentifier(processID: pid) else { return }
+            let session = ActivitySession(agent: agent, processID: pid, birth: birth,
+                                          project: ProcessIdentity.projectName(processID: pid),
+                                          source: .process, ownerBundleID: ProcessIdentity.ownerBundleID(processID: pid))
+            result.append(ProcessSessionSnapshot(session: session, ancestors: ProcessIdentity.ancestors(processID: pid)))
         }
-        return result
+        return SessionProcessPolicy.roots(result)
     }
 }
 
 @MainActor
 final class CodexProcessWatcher: ObservableObject {
-    static let defaultPollingInterval: TimeInterval = 2
-
-    @Published private(set) var activeProcesses: [Int32: WatchedAgent] = [:]
-    @Published private(set) var lastFinishedAt: Date?
+    nonisolated static let defaultPollingInterval: TimeInterval = 2
     @Published private(set) var lastScanAt: Date?
-
-    var onStarted: ((WatchedAgent) -> Void)?
-    var onFinished: ((WatchedAgent) -> Void)?
-    var onActivityChanged: (([WatchedAgent: Int]) -> Void)?
-
-    private(set) var enabledAgents: Set<WatchedAgent> = WatchedAgent.defaultEnabled
-
+    var onSnapshot: (([ProcessSessionSnapshot]) -> Void)?
+    private var enabledAgents = WatchedAgent.defaultEnabled
     private let scanner = AgentProcessScanner()
     private var timer: Timer?
     private var scanInFlight = false
-    private var rescanAfterCurrent = false
     private var generation: UInt64 = 0
 
-    var isRunning: Bool { !activeProcesses.isEmpty }
-
-    var activeCounts: [WatchedAgent: Int] {
-        activeProcesses.values.reduce(into: [:]) { counts, agent in
-            counts[agent, default: 0] += 1
-        }
-    }
-
-    var activeAgents: [WatchedAgent] {
-        WatchedAgent.allCases.filter { activeCounts[$0, default: 0] > 0 }
-    }
-
-    var activitySummary: String {
-        let agents = activeAgents
-        guard !agents.isEmpty else { return "No active agents" }
-        if agents.count == 1, let agent = agents.first {
-            return agent.displayName
-        }
-        return "\(agents.count) agents active"
-    }
-
-    func start(pollingInterval: TimeInterval = 2) {
-        stop(clearSnapshot: false)
+    func start(pollingInterval: TimeInterval = defaultPollingInterval) {
+        stop()
         requestPoll()
-
         timer = Timer.scheduledTimer(withTimeInterval: pollingInterval, repeats: true) { [weak self] _ in
-            guard let owner = self else { return }
-            Task { @MainActor in
-                owner.requestPoll()
-            }
+            Task { @MainActor in self?.requestPoll() }
         }
         timer?.tolerance = pollingInterval / 4
     }
 
-    func stop(clearSnapshot: Bool = true) {
+    func stop() {
         timer?.invalidate()
         timer = nil
         generation &+= 1
         scanInFlight = false
-        rescanAfterCurrent = false
-        if clearSnapshot, !activeProcesses.isEmpty {
-            activeProcesses = [:]
-            onActivityChanged?([:])
-        }
     }
 
     func updateEnabledAgents(_ agents: Set<WatchedAgent>) {
         enabledAgents = agents
-        let filtered = activeProcesses.filter { agents.contains($0.value) }
-        if filtered != activeProcesses {
-            activeProcesses = filtered
-            onActivityChanged?(activeCounts)
-        }
-        if timer != nil {
-            if scanInFlight {
-                rescanAfterCurrent = true
-            } else {
-                requestPoll()
-            }
-        }
     }
 
     private func requestPoll() {
@@ -108,39 +57,16 @@ final class CodexProcessWatcher: ObservableObject {
         let requestedGeneration = generation
         let enabled = enabledAgents
         let scanner = scanner
-
         Task.detached(priority: .utility) { [weak self] in
             let snapshot = scanner.snapshot(enabledAgents: enabled)
             await self?.receive(snapshot, generation: requestedGeneration)
         }
     }
 
-    private func receive(_ snapshot: [Int32: WatchedAgent], generation requestedGeneration: UInt64) {
+    private func receive(_ snapshot: [ProcessSessionSnapshot], generation requestedGeneration: UInt64) {
         guard generation == requestedGeneration else { return }
         scanInFlight = false
-        let filtered = snapshot.filter { enabledAgents.contains($0.value) }
-        apply(filtered)
-        if rescanAfterCurrent, timer != nil {
-            rescanAfterCurrent = false
-            requestPoll()
-        }
-    }
-
-    private func apply(_ snapshot: [Int32: WatchedAgent]) {
-        let transition = AgentActivityDiff.transition(from: activeProcesses, to: snapshot)
-        let changed = snapshot != activeProcesses
-        activeProcesses = snapshot
         lastScanAt = Date()
-
-        guard changed else { return }
-        onActivityChanged?(transition.activeCounts)
-
-        for agent in transition.started {
-            onStarted?(agent)
-        }
-        for agent in transition.finished {
-            lastFinishedAt = Date()
-            onFinished?(agent)
-        }
+        onSnapshot?(snapshot.filter { enabledAgents.contains($0.session.agent) })
     }
 }
