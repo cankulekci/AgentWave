@@ -158,13 +158,15 @@ def main():
     checksum.write_text(f"{digest}  {archive.name}\n")
     tag = f"preview-v{version}-b{build}"
     notes = args.notes_file.read_text().strip()
-    release_notes = work / "release-notes.md"
-    release_notes.write_text(notes + "\n\nPrivate preview. Updates are Ed25519 signed; this build is not Apple-notarized.\n")
-    run("gh", "release", "create", tag, "--repo", REPOSITORY, "--target", head,
-        "--draft", "--prerelease", "--title", f"CodexWave {version} · Private preview",
-        "--notes-file", str(release_notes))
+    release = api(f"repos/{REPOSITORY}/releases", {
+        "tag_name": tag, "target_commitish": head,
+        "name": f"CodexWave {version} · Private preview",
+        "body": notes + "\n\nPrivate preview. Updates are Ed25519 signed; this build is not Apple-notarized.\n",
+        "draft": True, "prerelease": True, "make_latest": "false",
+    })
     run("gh", "release", "upload", tag, str(archive), str(checksum), "--repo", REPOSITORY)
-    release = api(f"repos/{REPOSITORY}/releases/tags/{tag}")
+    # Draft releases are readable by ID; the tag endpoint only resolves published releases.
+    release = api(f"repos/{REPOSITORY}/releases/{release['id']}")
     asset = next(item for item in release["assets"] if item["name"] == archive.name)
     if asset.get("digest") != f"sha256:{digest}" or asset["size"] != archive.stat().st_size:
         raise RuntimeError("GitHub's uploaded archive does not match the signed package")
