@@ -67,7 +67,7 @@ The app uses your existing GitHub CLI sign-in or an optional repository token st
 
 GitHub receives normal connection information, including your IP address and authenticated GitHub identity. CodexWave does not send agent activity, project names, prompts, or a Sparkle system profile. Update preferences, the last check time, and a short status message stay in local preferences. Sparkle temporarily caches downloaded updates under the user's Library/Caches directory.
 
-Feeds and archives are verified against the public signing key embedded in the app. A failed signature stops the update. GitHub's release downloads may redirect to its asset storage; authentication is supplied to the GitHub API, and redirects use the operating system's HTTP handling.
+Feeds and archives are verified against the public signing key embedded in the app. A failed signature stops the update. GitHub's release downloads may redirect to its asset storage; authentication is supplied to the repository’s feed on raw.githubusercontent.com and its GitHub API endpoints, and redirects use the operating system's HTTP handling.
 
 ## Development tools
 

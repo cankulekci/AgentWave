@@ -42,10 +42,10 @@ This uses the local Keychain key. The workflow supplies the same signing seed th
 The feed URL is:
 
 ```text
-https://api.github.com/repos/cankulekci/CodexWave/contents/appcast.xml?ref=updates
+https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml
 ```
 
-It is read with GitHub's raw-content media type. Archive downloads use the release-asset API and its binary media type, preserving access to private releases without putting tokens in URLs.
+The app authenticates this raw-file request with an authorization header. Sparkle sets its own feed media type, so the feed uses GitHub's raw-file host rather than the Contents API. Archive downloads use the release-asset API and its binary media type. Tokens are not placed in URLs.
 
 ## Troubleshooting
 
