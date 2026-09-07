@@ -1,6 +1,10 @@
 # Updates
 
+This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](../README.md#version-status).
+
 CodexWave uses Sparkle to check, download, verify, and install updates from this private GitHub repository. The feed and every update archive are signed with Ed25519. The current channel distributes private previews; they are not Apple-notarized DMG releases.
+
+The unreleased 1.4.3 build removes these sign-in options and uses public download URLs. It cannot check for updates while this repository is private. The workflow and commands below belong to the 1.4.1 source on `main`.
 
 ## In the app
 

@@ -1,5 +1,7 @@
 # Privacy
 
+This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](README.md#version-status).
+
 CodexWave monitors activity locally, without advertising, analytics, or a crash-reporting service. Software updates contact GitHub as described below.
 
 ## What the app reads

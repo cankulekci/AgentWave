@@ -1,5 +1,7 @@
 # Security
 
+This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](README.md#version-status).
+
 ## Reporting a vulnerability
 
 The repository is currently private. Open a repository issue with a brief description; it is visible to people with repository access. If the details need a smaller audience, ask the maintainer for a separate channel before sharing them.

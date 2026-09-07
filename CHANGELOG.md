@@ -1,5 +1,24 @@
 # Changelog
 
+As of 7 September 2026, the latest GitHub preview is 1.4.1 (build 15). The 1.4.2 and 1.4.3 entries describe local development changes that are not yet merged into `main` or available as GitHub downloads.
+
+## 1.4.3 — Unreleased
+
+### Fixed
+
+- Running keyboard waves, tests, previews, and approval lights now respect ambient-light protection and macOS suppression.
+- Active keyboard effects stop when the room brightens, returning control to macOS. Missing sensor readings pause protected effects.
+- Local-install termination now exits through AppKit so temporary automatic-brightness overrides are restored.
+- Added current lux readings and protection warnings. New installs use a 150 lux app default; this is not a verified Apple threshold. Existing custom settings are preserved.
+
+## 1.4.2 — Unreleased
+
+### Changed
+
+- Software updates use public GitHub URLs without account access or tokens.
+- Removed update sign-in settings and GitHub CLI credential loading.
+- The publication workflow works before and after the repository becomes public.
+
 ## 1.4.1 — Private preview
 
 ### Fixed
