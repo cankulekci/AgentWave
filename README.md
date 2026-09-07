@@ -4,7 +4,7 @@
 
 <h1 align="center">CodexWave</h1>
 
-<p align="center">Keyboard light and haptic feedback for coding agents.</p>
+<p align="center">Local coding-agent activity, keyboard light, and haptic feedback.</p>
 
 <p align="center">
   macOS 14+ · Swift · MIT<br>
@@ -21,7 +21,20 @@ CodexWave follows local coding agents from the macOS menu bar. It can pulse your
 - **Catch approval requests.** The Claude integration keeps pending requests visible, with optional reminders until work resumes or you mute them.
 - **Watch builds and scripts.** Run a terminal command through `codexwave run` to get the same feedback when it finishes.
 
+## Version status
+
+As of 7 September 2026, `main` and the latest downloadable GitHub preview are **1.4.1 (build 15)**. **1.4.3 (build 17)** is a local development build; its app changes have not been merged into `main` or published as a GitHub release. Cloning this repository currently builds 1.4.1.
+
+| Version | Update access | Keyboard-light protection |
+| --- | --- | --- |
+| 1.4.1 · GitHub preview | Requires access to this private repository through GitHub CLI or a saved token | Optional ambient-light filter, off by default |
+| 1.4.3 · Unreleased development build | Uses public URLs without credentials; online updates are unavailable while the repository is private | Enabled by default for new settings, with a 150 lux app threshold; also covers running waves, tests, previews, and approval lights |
+
+The 150 lux threshold is a CodexWave default, not a documented Apple threshold. Existing ambient-light preferences are preserved. Preview update signatures use Ed25519; they do not mean the app is Apple-notarized. See the [changelog](CHANGELOG.md) for the unpublished changes.
+
 ## Install
+
+This repository is private. Cloning and downloading its previews require repository access.
 
 Build from source with **macOS 14 or later**, **Swift 5.9 or later**, and **Xcode Command Line Tools**:
 
@@ -42,7 +55,7 @@ Open CodexWave from the menu bar and choose **Settings**.
 2. In **Agents**, choose which agents to watch. Install the Pi or Claude integration for interactive sessions, or the Codex hook for turn-completion signals.
 3. In **Profiles**, customize feedback by agent and event. In **Activity**, enable notifications, approval reminders, or completion grouping.
 
-Monitoring can be paused from the menu. Continuous keyboard animation and the ambient-light filter are off by default.
+Monitoring can be paused from the menu. In 1.4.1, continuous keyboard animation and the ambient-light filter are off by default.
 
 ## Supported agents
 
@@ -75,7 +88,9 @@ Input, output, arguments, and exit status pass through to your terminal. Command
 
 Choose **Check for Updates…** in the menu, or open **Settings → Updates**. CodexWave can check daily and lets you choose when to install and restart.
 
-The current channel uses this private GitHub repository. It works with an existing GitHub CLI sign-in, or a repository token saved in Keychain. Update feeds and archives are signed with Ed25519 and verified by [Sparkle](https://sparkle-project.org). These private previews are not Apple-notarized releases. See [Updates](docs/updates.md) for setup and publication.
+The 1.4.1 channel uses this private GitHub repository. It works with an existing GitHub CLI sign-in, or a repository token saved in Keychain. Update feeds and archives are signed with Ed25519 and verified by [Sparkle](https://sparkle-project.org). These private previews are not Apple-notarized releases. See [Updates](docs/updates.md) for setup and publication.
+
+The unreleased 1.4.3 build removes update sign-in. Its public URLs cannot serve updates while this repository remains private.
 
 ## Hardware
 
