@@ -14,6 +14,11 @@ final class GitHubUpdateChannelTests: XCTestCase {
             "https://api.github.com/repos/cankulekci/CodexWave/releases/assets/123?redirect=external",
             "https://api.github.com/repos/cankulekci/CodexWave/releases/assets/%31%32%33",
             "https://api.github.com/repos/cankulekci/CodexWave/contents/appcast.xml?ref=main",
+            "https://raw.githubusercontent.com/other/CodexWave/updates/appcast.xml",
+            "https://raw.githubusercontent.com/cankulekci/CodexWave/main/appcast.xml",
+            "https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml?token=extra",
+            "https://raw.githubusercontent.com.evil.test/cankulekci/CodexWave/updates/appcast.xml",
+            "https://raw.githubusercontent.com/cankulekci/CodexWave/updates/%61ppcast.xml",
             "https://user@api.github.com/repos/cankulekci/CodexWave",
             "https://api.github.com:444/repos/cankulekci/CodexWave",
             "https://api.github.com/repos/cankulekci/CodexWave#fragment",
@@ -25,7 +30,7 @@ final class GitHubUpdateChannelTests: XCTestCase {
     func testFeedAndAssetRequestsUseTheCorrectMediaType() throws {
         let token = "github_pat_test_only_123456789"
         let feed = try GitHubUpdateChannel.headers(for: GitHubUpdateChannel.feedURL, token: token)
-        XCTAssertEqual(feed["Accept"], "application/vnd.github.raw+json")
+        XCTAssertEqual(feed["Accept"], "application/rss+xml")
         XCTAssertEqual(feed["Authorization"], "Bearer \(token)")
         let asset = try XCTUnwrap(URL(string: "https://api.github.com/repos/cankulekci/CodexWave/releases/assets/123"))
         XCTAssertEqual(try GitHubUpdateChannel.headers(for: asset, token: token)["Accept"], "application/octet-stream")

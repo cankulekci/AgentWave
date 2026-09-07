@@ -1,6 +1,5 @@
-CodexWave 1.4.0 adds updates from GitHub.
+CodexWave 1.4.1 fixes private GitHub update checks.
 
+- Read the signed update feed from GitHub’s raw-file host.
+- Keep repository authentication on both the feed and archive requests.
 - Check for updates from the menu bar or Settings → Updates.
-- Choose daily checks and install new versions when you are ready.
-- Use an existing GitHub CLI sign-in or save a repository access token in Keychain.
-- Update feeds and downloads are signed and verified before installation.

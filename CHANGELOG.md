@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 — Private preview
+
+### Fixed
+
+- Private update checks use GitHub’s raw-file host, which accepts Sparkle’s feed media type.
+
+## 1.4.0 — Private preview
 
 ### Added
 

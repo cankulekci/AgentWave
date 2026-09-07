@@ -2,19 +2,22 @@ import Foundation
 
 public enum GitHubUpdateChannel {
     public static let repository = "cankulekci/CodexWave"
-    public static let feedURL = URL(string: "https://api.github.com/repos/cankulekci/CodexWave/contents/appcast.xml?ref=updates")!
+    public static let feedURL = URL(string: "https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml")!
     public static let repositoryURL = URL(string: "https://api.github.com/repos/cankulekci/CodexWave")!
     public static let checkInterval: TimeInterval = 86_400
 
     public static func acceptsCredential(for url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "https", parts.host?.lowercased() == "api.github.com",
+              parts.scheme == "https",
               parts.port == nil || parts.port == 443,
               parts.user == nil, parts.password == nil, parts.fragment == nil else { return false }
         let path = parts.percentEncodedPath
+        if parts.host?.lowercased() == "raw.githubusercontent.com" {
+            return path == "/\(repository)/updates/appcast.xml" && parts.query == nil
+        }
+        guard parts.host?.lowercased() == "api.github.com" else { return false }
         let root = "/repos/\(repository)"
         if path == root { return parts.query == nil }
-        if path == root + "/contents/appcast.xml" { return parts.percentEncodedQuery == "ref=updates" }
         let prefix = root + "/releases/assets/"
         guard path.hasPrefix(prefix), parts.query == nil else { return false }
         let identifier = path.dropFirst(prefix.count)
@@ -31,7 +34,7 @@ public enum GitHubUpdateChannel {
     public static func headers(for url: URL, token: String) throws -> [String: String] {
         guard acceptsCredential(for: url) else { throw GitHubUpdateError.untrustedAddress }
         try validateToken(token)
-        let accept = url.path.contains("/contents/") ? "application/vnd.github.raw+json"
+        let accept = url.host == "raw.githubusercontent.com" ? "application/rss+xml"
             : url.path.contains("/releases/assets/") ? "application/octet-stream" : "application/vnd.github+json"
         return ["Authorization": "Bearer \(token)", "Accept": accept,
                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "CodexWave-Updater"]

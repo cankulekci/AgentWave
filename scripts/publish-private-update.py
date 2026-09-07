@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "cankulekci/CodexWave"
 ACCOUNT = "com.codexwave.CodexWave.updates"
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-FEED_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/appcast.xml?ref=updates"
+FEED_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/updates/appcast.xml"
 REQUIRED_CHECKS = {"macOS 14 · Apple Silicon", "macOS 15 · Apple Silicon", "macOS 15 · Intel"}
 ET.register_namespace("sparkle", SPARKLE)
 

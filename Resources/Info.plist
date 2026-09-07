@@ -17,9 +17,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.4.0</string>
+    <string>1.4.1</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>LSUIElement</key>
@@ -37,7 +37,7 @@
     <key>NSFocusStatusUsageDescription</key>
     <string>CodexWave can silence trackpad haptics and sounds while Focus is on.</string>
     <key>SUFeedURL</key>
-    <string>https://api.github.com/repos/cankulekci/CodexWave/contents/appcast.xml?ref=updates</string>
+    <string>https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>EQUClUEP8nhwNoRRBPil8lcAI9REwcCAS5uICmMh8WA=</string>
     <key>SUEnableAutomaticChecks</key>
