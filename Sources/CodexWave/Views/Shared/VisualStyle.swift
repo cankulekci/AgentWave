@@ -4,13 +4,11 @@ import CodexWaveCore
 enum SignalVisuals {
     static func color(for kind: SignalKind?) -> Color {
         switch kind {
-        case .success: return .green
-        case .ended: return .secondary
-        case .failure: return .red
-        case .approval: return .orange
-        case .skipped: return .yellow
-        case .running: return .cyan
-        case nil: return .secondary
+        case .success: return AppAppearance.success
+        case .ended, .skipped, nil: return AppAppearance.secondaryText
+        case .failure: return AppAppearance.failure
+        case .approval: return AppAppearance.warning
+        case .running: return AppAppearance.accent
         }
     }
 

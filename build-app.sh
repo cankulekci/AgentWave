@@ -79,11 +79,13 @@ fi
 
 if [[ "$UNIVERSAL" == 1 ]]; then
     /usr/bin/swift build \
+        --build-system native \
         --package-path "$ROOT_DIR" \
         --configuration release \
         --arch arm64 \
         --build-path "$BUILD_DIR"
     /usr/bin/swift build \
+        --build-system native \
         --package-path "$ROOT_DIR" \
         --configuration release \
         --arch x86_64 \
@@ -102,6 +104,7 @@ if [[ "$UNIVERSAL" == 1 ]]; then
     BUILT_HOOK_EXECUTABLE="$BUILD_DIR/codexwave-hook.universal"
 else
     /usr/bin/swift build \
+        --build-system native \
         --package-path "$ROOT_DIR" \
         --configuration release \
         --build-path "$BUILD_DIR"

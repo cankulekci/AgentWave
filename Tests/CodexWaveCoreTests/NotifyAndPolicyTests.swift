@@ -149,7 +149,7 @@ final class NotifyAndPolicyTests: XCTestCase {
         XCTAssertFalse(installed.contains("terminal-notifier"))
         XCTAssertTrue(installed.contains("approval_policy"))
 
-        let removed = CodexNotifyHook.removingInstall(from: installed)
+        let removed = CodexNotifyHook.removingInstall(from: installed, hookPath: "/tmp/codexwave-hook")
         XCTAssertFalse(removed.contains("codexwave-hook"))
         XCTAssertTrue(removed.contains("approval_policy"))
     }
@@ -168,7 +168,7 @@ final class NotifyAndPolicyTests: XCTestCase {
             .replacingOccurrences(of: "old-model", with: "new-model")
             .replacingOccurrences(of: "approval_policy = \"ask\"", with: "approval_policy = \"never\"")
 
-        let restored = CodexNotifyHook.restoringInstall(in: changedWhileInstalled, from: previousNotify)
+        let restored = CodexNotifyHook.restoringInstall(in: changedWhileInstalled, from: previousNotify, hookPath: "/tmp/codexwave-hook")
 
         XCTAssertTrue(restored.contains("new-model"))
         XCTAssertTrue(restored.contains("approval_policy = \"never\""))
@@ -180,7 +180,7 @@ final class NotifyAndPolicyTests: XCTestCase {
         let legacyBackup = "model = \"old\"\nnotify = [\"terminal-notifier\"]\n"
         let current = "model = \"new\"\nnotify = [\"/tmp/codexwave-hook\"]\napproval_policy = \"never\"\n"
 
-        let restored = CodexNotifyHook.restoringInstall(in: current, from: legacyBackup)
+        let restored = CodexNotifyHook.restoringInstall(in: current, from: legacyBackup, hookPath: "/tmp/codexwave-hook")
 
         XCTAssertTrue(restored.contains("model = \"new\""))
         XCTAssertTrue(restored.contains("approval_policy = \"never\""))
@@ -216,7 +216,7 @@ final class NotifyAndPolicyTests: XCTestCase {
 
         XCTAssertLessThan(rootHook.lowerBound, table.lowerBound)
         XCTAssertTrue(installed.contains("notify = [\"nested-tool\"]"))
-        XCTAssertEqual(CodexNotifyHook.status(configText: installed), .installed)
+        XCTAssertEqual(CodexNotifyHook.status(configText: installed, hookPath: "/tmp/codexwave-hook"), .installed)
     }
 
     func testHookInsertionDoesNotSplitAnEarlierRootArray() throws {

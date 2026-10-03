@@ -14,9 +14,10 @@ final class AppState: ObservableObject {
     @Published var statusMessage: String = "Watching for agents..."
     @Published var lastRunSkipped: Bool = false
     @Published var lastKind: SignalKind? = nil
-    @Published var ambientLightEnabled: Bool = false
-    @Published var ambientLightThreshold: Float = 800.0
+    @Published var ambientLightEnabled: Bool = true
+    @Published var ambientLightThreshold: Float = SmartLightPolicy.defaultThreshold
     @Published var currentLux: Float = -1.0
+    @Published var systemBacklightSuppressed = false
     @Published var hapticEnabled: Bool = true
     @Published var hapticDuration: Double = 3.0
     @Published var intensity: Float = IntensitySetting.default
@@ -64,6 +65,11 @@ final class AppState: ObservableObject {
 
     init() {
         animator.controller = backlight
+        animator.mayStartLight = { [weak self] in
+            guard let self else { return false }
+            await self.updateAmbientLightReading(resumeWave: false)
+            return self.shouldPlayAnimation(lux: self.currentLux)
+        }
         feedback.animator = animator
         feedback.backlight = backlight
         feedback.isAgentEnabled = { [weak self] in self?.isAgentEnabled($0) ?? false }
@@ -86,7 +92,7 @@ final class AppState: ObservableObject {
         }
         tracker.onOutcome = { [weak self] session, kind in
             self?.playOutcome(kind: kind, source: session.source, detail: session.title,
-                              respectSmartLight: true, subject: session.title,
+                              subject: session.title,
                               requiredAgent: session.agent, ownerBundleID: session.ownerBundleID)
         }
         watcher.onSnapshot = { [weak self] snapshot in self?.tracker.apply(snapshot) }
@@ -106,6 +112,17 @@ final class AppState: ObservableObject {
         persist($soundEnabled.dropFirst(), key: "soundEnabled")
         persist($respectFocus.dropFirst(), key: "respectFocus")
         persist($runningGlowEnabled.dropFirst(), key: "runningGlowEnabled")
+
+        Publishers.CombineLatest($ambientLightEnabled, $ambientLightThreshold)
+            .dropFirst()
+            .sink { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.updateFeedbackSettings()
+                    await self.updateAmbientLightReading()
+                }
+            }
+            .store(in: &cancellables)
 
         $respectFocus
             .dropFirst()
@@ -197,16 +214,40 @@ final class AppState: ObservableObject {
         SmartLightPolicy.shouldPlay(
             enabled: ambientLightEnabled,
             lux: lux,
-            threshold: ambientLightThreshold
+            threshold: ambientLightThreshold,
+            systemSuppressed: systemBacklightSuppressed
         )
     }
 
-    func updateAmbientLightReading() async {
-        let reading = await backlight.getAmbientLightLux()
-        currentLux = reading.isFinite ? reading : -1
+    var ambientLightWarning: String? {
+        if systemBacklightSuppressed {
+            return "Keyboard light paused by macOS. CodexWave will not override it."
+        }
+        guard ambientLightEnabled else {
+            return "Bright-room protection is off. Keyboard effects can stay on in daylight."
+        }
+        guard currentLux.isFinite, currentLux >= 0 else {
+            return "Ambient sensor unavailable. Keyboard effects are paused until a reading is available."
+        }
+        guard currentLux >= ambientLightThreshold else { return nil }
+        return "Room too bright: \(Int(currentLux)) lux (limit \(Int(ambientLightThreshold))). Keyboard effects are paused, including tests and approvals."
     }
 
-    func startAmbientLightTimer(interval: TimeInterval = 10.0) {
+    func updateAmbientLightReading(resumeWave: Bool = true) async {
+        let reading = await backlight.getAmbientLightLux()
+        currentLux = reading.isFinite ? reading : -1
+        systemBacklightSuppressed = backlight.isBacklightSuppressed()
+        if !shouldPlayAnimation(lux: currentLux) {
+            if animator.isAnimating {
+                animator.cancel(turnOff: true, stopHaptics: false)
+                logger.info("Keyboard light stopped by ambient protection (lux \(self.currentLux), threshold \(self.ambientLightThreshold), system suppressed \(self.systemBacklightSuppressed))")
+            }
+        } else if resumeWave, !animator.isAnimating {
+            resumeRunningWaveIfNeeded()
+        }
+    }
+
+    func startAmbientLightTimer(interval: TimeInterval = 1.0) {
         ambientTimer?.invalidate()
         ambientTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let owner = self else { return }
@@ -245,7 +286,6 @@ final class AppState: ObservableObject {
             kind: .success,
             source: .test,
             detail: selectedPattern.displayName,
-            respectSmartLight: false,
             subject: "Test"
         )
     }
@@ -286,7 +326,7 @@ final class AppState: ObservableObject {
             )
             let configExists = fileManager.fileExists(atPath: url.path)
             let existing = configExists ? try String(contentsOf: url, encoding: .utf8) : nil
-            let liveStatus = CodexNotifyHook.status(configText: existing)
+            let liveStatus = CodexNotifyHook.status(configText: existing, hookPath: hookPath)
 
             if liveStatus == .installed {
                 hookMessage = "Codex hook is already installed."
@@ -331,14 +371,19 @@ final class AppState: ObservableObject {
             if fileManager.fileExists(atPath: backup.path),
                fileManager.fileExists(atPath: url.path) {
                 let current = try String(contentsOf: url, encoding: .utf8)
+                guard CodexNotifyHook.status(configText: current, hookPath: hookPath) == .installed else {
+                    hookMessage = "The notify command has changed. It and the backup were left unchanged."
+                    refreshHookStatus()
+                    return
+                }
                 let previous = try String(contentsOf: backup, encoding: .utf8)
-                let next = CodexNotifyHook.restoringInstall(in: current, from: previous)
+                let next = CodexNotifyHook.restoringInstall(in: current, from: previous, hookPath: hookPath)
                 try writePrivate(next, to: url)
                 try fileManager.removeItem(at: backup)
                 hookMessage = "Previous notify configuration restored."
             } else if fileManager.fileExists(atPath: url.path) {
                 let current = try String(contentsOf: url, encoding: .utf8)
-                let next = CodexNotifyHook.removingInstall(from: current)
+                let next = CodexNotifyHook.removingInstall(from: current, hookPath: hookPath)
                 try writePrivate(next, to: url)
                 hookMessage = "Codex hook removed."
             }
@@ -357,7 +402,7 @@ final class AppState: ObservableObject {
         if fileManager.fileExists(atPath: url.path) {
             do {
                 let text = try String(contentsOf: url, encoding: .utf8)
-                hookStatus = CodexNotifyHook.status(configText: text)
+                hookStatus = CodexNotifyHook.status(configText: text, hookPath: hookPath)
             } catch {
                 hookStatus = .notInstalled
                 hookMessage = "Could not read ~/.codex/config.toml: \(error.localizedDescription)"
@@ -454,7 +499,7 @@ final class AppState: ObservableObject {
                 startElapsedTimer()
             }
             updateRunningStatus()
-            if runningGlowEnabled, !feedback.isBusy, !animator.isAnimating,
+            if runningGlowEnabled, shouldPlayAnimation(lux: currentLux), !feedback.isBusy, !animator.isAnimating,
                !sessions.contains(where: { $0.kind == .approval }) {
                 animator.playLoopingWave(intensity: liveIntensity(silenced: isSilenced))
             }
@@ -462,20 +507,20 @@ final class AppState: ObservableObject {
     }
 
     func playOutcome(kind: SignalKind, source: SignalSource, detail: String,
-                     respectSmartLight: Bool, subject: String, requiredAgent: WatchedAgent? = nil,
+                     subject: String, requiredAgent: WatchedAgent? = nil,
                      ownerBundleID: String? = nil, record: Bool = true) {
         updateFeedbackSettings()
         let profile = resolvedProfile(agent: requiredAgent, kind: kind)
         feedback.submit(FeedbackRequest(kind: kind, source: source, subject: subject, detail: detail,
             agent: requiredAgent, ownerBundleID: ownerBundleID, profile: profile,
-            respectSmartLight: respectSmartLight, record: record))
+            record: record))
     }
 
     private func resumeRunningWaveIfNeeded() {
         guard isWatching, isAgentRunning, !feedback.isBusy, !sessions.contains(where: { $0.kind == .approval }) else { return }
         lastKind = .running
         updateRunningStatus()
-        guard runningGlowEnabled else { return }
+        guard runningGlowEnabled, !animator.isAnimating, shouldPlayAnimation(lux: currentLux) else { return }
         animator.playLoopingWave(intensity: liveIntensity(silenced: isSilenced))
     }
 
@@ -568,7 +613,7 @@ final class AppState: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: "ambientLightThreshold") != nil {
             let stored = UserDefaults.standard.float(forKey: "ambientLightThreshold")
-            ambientLightThreshold = stored.isFinite ? min(2000, max(50, stored)) : 800
+            ambientLightThreshold = stored.isFinite ? min(2000, max(50, stored)) : SmartLightPolicy.defaultThreshold
         }
         if UserDefaults.standard.object(forKey: "isWatching") != nil {
             isWatching = UserDefaults.standard.bool(forKey: "isWatching")
@@ -660,7 +705,7 @@ final class AppState: ObservableObject {
     }
 
     func previewProfile(agent: WatchedAgent, kind: SignalKind) {
-        playOutcome(kind: kind, source: .test, detail: "Profile preview", respectSmartLight: false,
+        playOutcome(kind: kind, source: .test, detail: "Profile preview",
                     subject: agent.displayName, requiredAgent: agent)
     }
 
@@ -684,7 +729,7 @@ final class AppState: ObservableObject {
                     guard self.lastReminders[session.id].map({ now.timeIntervalSince($0) < 60 }) != true else { continue }
                     self.lastReminders[session.id] = now
                     self.playOutcome(kind: .approval, source: .notify, detail: session.title,
-                        respectSmartLight: true, subject: session.title, requiredAgent: session.agent,
+                        subject: session.title, requiredAgent: session.agent,
                         ownerBundleID: session.ownerBundleID, record: false)
                 }
                 self.lastReminders = self.lastReminders.filter { id, _ in self.sessions.contains { $0.id == id && $0.kind == .approval } }

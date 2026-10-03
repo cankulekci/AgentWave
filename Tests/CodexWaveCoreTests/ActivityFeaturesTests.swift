@@ -128,7 +128,7 @@ final class ActivityFeaturesTests: XCTestCase {
         XCTAssertEqual(outcomes, [.ended])
     }
 
-    func testBrightRoomOnlySkipsLightAndApprovalBypassesFilter() {
+    func testBrightRoomSkipsLightForCompletionsAndApprovalsButPreservesOtherChannels() {
         let profile = SignalProfile(sound: true)
         let completion = DeliveryDecision.evaluate(profile: profile, kind: .success, hardwareAvailable: true,
             brightRoom: true, focus: false, foreground: false)
@@ -137,7 +137,8 @@ final class ActivityFeaturesTests: XCTestCase {
         XCTAssertTrue(completion.haptic)
         let approval = DeliveryDecision.evaluate(profile: profile, kind: .approval, hardwareAvailable: true,
             brightRoom: true, focus: false, foreground: true)
-        XCTAssertTrue(approval.light)
+        XCTAssertFalse(approval.light)
+        XCTAssertTrue(approval.haptic)
         XCTAssertTrue(approval.sound)
     }
 

@@ -35,9 +35,11 @@ struct SignalProfilesView: View {
                 Slider(value: binding(\.hapticDuration), in: 0...10, step: 0.5) {
                     Text("Haptics: \(profile.hapticDuration, specifier: "%.1f")s")
                 }
+                .accessibilityValue(String(format: "%.1f seconds", profile.hapticDuration))
                 Slider(value: binding(\.intensity), in: 0.25...1, step: 0.05) {
                     Text("Intensity: \(Int(profile.intensity * 100))%")
                 }
+                .accessibilityValue("\(Int((profile.intensity * 100).rounded())) percent")
             }
             .disabled(!custom)
             Section {
@@ -47,10 +49,10 @@ struct SignalProfilesView: View {
                         Button("Two short taps") { save(SignalProfile(pattern: .singlePulse, light: false, hapticDuration: kind.hapticInterval * 2)) }
                         Button("Light and sound") { save(SignalProfile(pattern: .severalPulses, sound: true, hapticDuration: 0)) }
                     }
-                    Button("Preview") { state.previewProfile(agent: agent, kind: kind) }
+                    Button("Preview Signal") { state.previewProfile(agent: agent, kind: kind) }
                     if custom { Button("Reset to Global") { state.saveProfile(nil, agent: agent, kind: kind) } }
                 }
-                Text("Preview ignores the ambient filter. Focus is still respected.")
+                Text("Preview uses this profile and respects ambient-light protection, macOS keyboard suppression, and Focus.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

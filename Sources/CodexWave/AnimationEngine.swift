@@ -40,20 +40,21 @@ final class AnimationEngine {
 
     weak var controller: KeyboardBacklightController?
     var onPlayFinished: (() -> Void)?
+    var mayStartLight: () async -> Bool = { false }
 
     private var peak: Float {
         let floor = Self.darkFloor
         return floor + (1 - floor) * IntensitySetting.clamp(intensity)
     }
 
-    func cancel() {
+    func cancel(turnOff: Bool = false, stopHaptics: Bool = true) {
         playGeneration &+= 1
         task?.cancel()
         task = nil
         isAnimating = false
         isLooping = false
-        TrackpadHaptics.shared.stop()
-        controller?.endAnimation()
+        if stopHaptics { TrackpadHaptics.shared.stop() }
+        controller?.endAnimation(turnOff: turnOff)
     }
 
     func playLoopingWave(intensity: Float) {
@@ -87,8 +88,6 @@ final class AnimationEngine {
             TrackpadHaptics.shared.stop()
         }
 
-        let base = controller?.beginAnimation() ?? 0
-
         task = Task { [weak self] in
             guard let self = self else { return }
             guard let controller = self.controller else {
@@ -98,6 +97,15 @@ final class AnimationEngine {
                 }
                 return
             }
+            let allowed = await self.mayStartLight()
+            guard gen == self.playGeneration, !Task.isCancelled else { return }
+            guard allowed else {
+                controller.endAnimation(turnOff: true)
+                self.isAnimating = false
+                self.isLooping = false
+                return
+            }
+            let base = controller.beginAnimation()
             do {
                 if looping {
                     while gen == self.playGeneration {

@@ -3,6 +3,7 @@ import SwiftUI
 import CodexWaveCore
 
 struct MenuPopoverView: View {
+    @Environment(\.openSettings) private var openSettings
     @ObservedObject private var state: AppState
     @ObservedObject private var updates: UpdateManager
 
@@ -11,116 +12,158 @@ struct MenuPopoverView: View {
         self.updates = updates
     }
 
+    private var menuHeight: CGFloat {
+        min(560, max(240, (NSScreen.main?.visibleFrame.height ?? 700) - 48))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
+            ScrollView {
+                content.fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxHeight: .infinity)
+            Divider()
             HStack {
-                Text(state.statusMessage)
-                    .font(.headline)
-                    .lineLimit(2)
+                Button("Settings…") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
+                }
+                    .keyboardShortcut(",")
                 Spacer()
-            }
-
-            if !state.backlight.isAvailable {
-                Text("Keyboard backlight unavailable.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                Picker("Pattern", selection: $state.selectedPattern) {
-                    ForEach(AnimationPattern.allCases) { pattern in
-                        Text(pattern.displayName).tag(pattern)
-                    }
-                }
-                .labelsHidden()
-
-                Button("Test") {
-                    state.testAnimation()
-                }
-                .help("Plays the selected pattern now. The ambient light filter is ignored.")
-            }
-
-            HStack {
-                Text("Intensity")
-                    .foregroundStyle(.secondary)
-                Slider(
-                    value: $state.intensity,
-                    in: IntensitySetting.minimum...IntensitySetting.maximum,
-                    step: 0.05
-                )
-                .accessibilityLabel("Intensity")
-                .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
-                Text("\(Int((state.intensity * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
-            }
-
-            Button(state.isWatching ? "Pause" : "Resume") {
-                state.toggleWatching()
+                Button("Quit CodexWave") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q")
             }
             .controlSize(.small)
+            .padding(14)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 360, height: menuHeight)
+        .codexWaveAppearance()
+    }
 
-            Divider()
-
-            Text("Activity")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if !state.sessions.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(state.sessions) { session in
-                            SessionRow(session: session) { state.acknowledgeApproval(session.id) }
-                        }
-                    }
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: state.isWatching ? "waveform" : "pause.circle")
+                    .font(.title2)
+                    .foregroundStyle(AppAppearance.accent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Monitoring")
+                        .font(.caption)
+                        .foregroundStyle(AppAppearance.secondaryText)
+                    Text(state.isWatching ? state.statusMessage : "Paused")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxHeight: min(230, CGFloat(state.sessions.count) * 70))
+                Spacer(minLength: 0)
             }
 
-            if state.recent.isEmpty, !state.isAgentRunning {
-                Text("None yet.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
+            activity
+            Divider()
+            keyboardControls
+
+            Button(state.isWatching ? "Pause Monitoring" : "Resume Monitoring") {
+                state.toggleWatching()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+
+            DisclosureGroup("Last signal details") {
+                Text(state.lastDeliveryNote)
+                    .font(.callout)
+                    .foregroundStyle(AppAppearance.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+            }
+
+            Button("Check for Updates…") { updates.check() }
+                .disabled(!updates.canCheck)
+                .controlSize(.small)
+        }
+        .padding(16)
+    }
+
+    @ViewBuilder
+    private var activity: some View {
+        let approvals = state.sessions.filter { $0.kind == .approval }
+        let running = state.sessions.filter { $0.kind != .approval }
+
+        if !approvals.isEmpty {
+            sessionSection("Needs approval", sessions: approvals)
+        }
+        if !running.isEmpty {
+            sessionSection("Running", sessions: running)
+        }
+        if !state.recent.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                sectionTitle("Recent signals")
                 ForEach(state.recent.prefix(3)) { record in
                     CompletionRow(record: record, compact: true)
                 }
             }
+        }
+        if state.sessions.isEmpty, state.recent.isEmpty {
+            Text(state.isWatching
+                 ? "No activity yet. Start a task in a watched agent, or check its integration in Settings."
+                 : "Resume monitoring to receive signals from your agents.")
+                .font(.callout)
+                .foregroundStyle(AppAppearance.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-            DisclosureGroup("Last signal details") {
-                Text(state.lastDeliveryNote)
-                    .font(.caption).foregroundStyle(.secondary)
+    private func sessionSection(_ title: String, sessions: [ActivitySession]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(title)
+            ForEach(sessions) { session in
+                SessionRow(session: session) { state.acknowledgeApproval(session.id) }
+            }
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var keyboardControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Keyboard signal")
+            if !state.backlight.isAvailable {
+                Label("Keyboard light is unavailable on this device. Sound and haptics use their own settings.",
+                      systemImage: "keyboard")
+                    .font(.callout)
+                    .foregroundStyle(AppAppearance.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.caption)
-
-            Button("Check for Updates…") { updates.check() }
-                .disabled(!updates.canCheck || updates.isConnecting)
-                .controlSize(.small)
-
-            Divider()
-
-            HStack {
-                if #available(macOS 14.0, *) {
-                    SettingsLink {
-                        Text("Settings")
-                    }
-                } else {
-                    Button("Settings") {
-                        NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                    }
-                }
-                Spacer()
-                Button("Quit") {
-                    NSApp.terminate(nil)
+            if let warning = state.ambientLightWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(AppAppearance.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Picker("Pattern", selection: $state.selectedPattern) {
+                ForEach(AnimationPattern.allCases) { pattern in
+                    Text(pattern.displayName).tag(pattern)
                 }
             }
-            .controlSize(.small)
+            HStack(spacing: 8) {
+                Text("Intensity").foregroundStyle(AppAppearance.secondaryText)
+                Slider(value: $state.intensity,
+                       in: IntensitySetting.minimum...IntensitySetting.maximum, step: 0.05)
+                    .accessibilityLabel("Keyboard intensity")
+                    .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
+                Text("\(Int((state.intensity * 100).rounded()))%")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(AppAppearance.secondaryText)
+                    .fixedSize()
+            }
+            Button("Test Keyboard Signal") { state.testAnimation() }
+                .keyboardShortcut(.space, modifiers: [.command, .shift])
+                .help("Uses your signal settings and respects ambient-light protection, macOS suppression, and Focus.")
         }
-        .padding(14)
-        .frame(width: 350)
     }
 }
 
@@ -132,25 +175,29 @@ private struct SessionRow: View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: SignalVisuals.symbol(for: session.kind))
                 .foregroundStyle(SignalVisuals.color(for: session.kind))
-                .frame(width: 15)
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(session.title)
+                    .font(.callout.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                 HStack {
-                    Text(session.title).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(session.kind.title)
                     Spacer(minLength: 4)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(session.elapsed(at: context.date))
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(session.elapsed(at: context.date)).monospacedDigit()
                     }
                 }
-                HStack {
-                    Text(session.kind.title).font(.caption2).foregroundStyle(.secondary)
-                    if session.kind != .approval {
-                        Text(session.startedAt, style: .time).font(.caption2).foregroundStyle(.tertiary)
-                    }
-                    if session.kind == .approval {
-                        Spacer()
-                        Button(session.reminderAcknowledged ? "Muted" : "Mute reminders", action: acknowledge)
-                            .font(.caption2).buttonStyle(.link).disabled(session.reminderAcknowledged)
+                .font(.caption)
+                .foregroundStyle(AppAppearance.secondaryText)
+                if session.kind == .approval {
+                    if session.reminderAcknowledged {
+                        Text("Reminders muted")
+                            .font(.caption)
+                            .foregroundStyle(AppAppearance.secondaryText)
+                    } else {
+                        Button("Mute Reminders", action: acknowledge).controlSize(.small)
                     }
                 }
             }

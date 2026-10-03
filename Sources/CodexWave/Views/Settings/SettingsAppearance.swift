@@ -1,9 +1,7 @@
 import SwiftUI
 
 enum SettingsPalette {
-    static let canvas = Color(nsColor: .windowBackgroundColor)
-    static let accent = Color(nsColor: .controlAccentColor)
-    static let secondaryText = Color(nsColor: .secondaryLabelColor)
+    static let secondaryText = AppAppearance.secondaryText
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
@@ -17,7 +15,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// One native canvas for the selector and every form, in either appearance.
 struct SettingsPaneContainer<Content: View>: View {
     @Binding var selection: SettingsPane
     @ViewBuilder var content: () -> Content
@@ -31,18 +28,14 @@ struct SettingsPaneContainer<Content: View>: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-
-            Divider()
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
 
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Settings intentionally uses one opaque system surface: wallpaper and
-        // nested scroll backgrounds must not give adjacent panes different hues.
-        .background(SettingsPalette.canvas)
-        .tint(SettingsPalette.accent)
+        .codexWaveAppearance()
     }
 }
 
@@ -50,7 +43,6 @@ private struct SettingsFormAppearance: ViewModifier {
     func body(content: Content) -> some View {
         content
             .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .controlSize(.regular)
     }
 }

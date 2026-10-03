@@ -50,7 +50,7 @@ public struct CodexNotifyEvent: Equatable, Sendable {
 
     public static func parse(object: [String: Any]) -> CodexNotifyEvent? {
         let type = (object["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !type.isEmpty else { return nil }
+        guard !type.isEmpty, type.utf8.count <= 128 else { return nil }
 
         guard let kind = SignalKind.fromNotifyType(type) else { return nil }
 

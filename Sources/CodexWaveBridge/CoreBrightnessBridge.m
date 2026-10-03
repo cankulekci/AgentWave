@@ -3,9 +3,8 @@
 #include <math.h>
 #include <TargetConditionals.h>
 
-/// Private CoreBrightness API. Declared locally so ARC applies normal copy/retain
-/// rules — do NOT call these through untyped objc_msgSend (float ABI + CFBridgingRelease
-/// on copyKeyboardBacklightIDs both break keyboard control).
+/// Declare the private CoreBrightness methods so ARC applies copy/retain rules.
+/// Untyped objc_msgSend breaks the float ABI and copyKeyboardBacklightIDs ownership.
 @interface KeyboardBrightnessClient : NSObject
 - (NSArray<NSNumber *> *)copyKeyboardBacklightIDs;
 - (float)brightnessForKeyboard:(unsigned long long)keyboardID;

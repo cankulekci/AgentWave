@@ -137,9 +137,9 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
 
     /// Restores the pre-animation brightness before returning control to the
     /// system. Synchronous so termination cannot strand a partial frame.
-    func endAnimation() {
+    func endAnimation(turnOff: Bool = false) {
         let restoredBrightness = onHardwareQueue { () -> Float? in
-            let original = animationStartingBrightness
+            let original = animationStartingBrightness.map { turnOff ? 0 : $0 }
             if let original {
                 simulatedBrightness = original
                 switch hardwareBackend {
@@ -195,8 +195,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Reads the ambient light sensor directly from IORegistry ("als" service exposes
-    /// a CurrentLux property). No subprocess, no private API, microsecond-cheap.
+    /// The ambient sensor exposes CurrentLux under the IORegistry als service.
     private func readLuxFromIOKit() -> Float? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("als"))
         guard service != 0 else { return nil }
@@ -238,7 +237,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         }
     }
 
-    // MARK: - IOKit
+
 
     private func openIOKit() -> Bool {
         let matching = IOServiceMatching("AppleHIDKeyboardBacklight")

@@ -1,5 +1,60 @@
 # Changelog
 
+As of 7 September 2026, the latest GitHub preview is 1.4.1 (build 15). The 1.4.2 through 1.4.8 entries describe local development changes that are not yet merged into `main` or available as GitHub downloads.
+
+## 1.4.8 (local development)
+
+### Changed
+
+- Settings tabs use the standard segmented control without an additional glass container or its inner padding.
+
+## 1.4.7 (local development)
+
+### Fixed
+
+- The menu's Settings button activates CodexWave before opening Settings so the window comes forward when another app is active.
+
+## 1.4.6 (local development)
+
+### Fixed
+
+- The menu has an explicit height capped at 560 points and the available screen height, preventing its content from collapsing to only the footer. Activity and controls scroll while Settings and Quit remain visible.
+
+## 1.4.5 (local development)
+
+### Changed
+
+- The menu and settings use a fixed dark appearance. Settings navigation uses Liquid Glass on macOS 26 and later, with a standard material on older supported systems.
+- Pending approvals and running sessions appear before signal controls. Long activity labels wrap, and the menu scrolls when it exceeds the available screen height.
+- Settings can be resized. Signal labels, status colors, and accessibility values are clearer.
+- Profile preview text now describes the ambient-light and Focus protections it actually uses.
+
+## 1.4.4 — Unreleased
+
+### Fixed
+
+- Removing the Codex integration now requires an exact helper command match. Mentions in other commands or comments no longer count as ownership.
+- Event input, file reads, mailbox storage, and feedback queues have explicit limits. Approval signals take priority during bursts.
+- Local publishing builds the verified commit in a fresh detached worktree, excluding stale local binaries and removing publishing credentials from the build environment.
+- The mailbox fallback remains under the user's Library/Application Support folder.
+
+## 1.4.3 — Unreleased
+
+### Fixed
+
+- Running keyboard waves, tests, previews, and approval lights now respect ambient-light protection and macOS suppression.
+- Active keyboard effects stop when the room brightens, returning control to macOS. Missing sensor readings pause protected effects.
+- Local-install termination now exits through AppKit so temporary automatic-brightness overrides are restored.
+- Added current lux readings and protection warnings. New installs use a 150 lux app default; this is not a verified Apple threshold. Existing custom settings are preserved.
+
+## 1.4.2 — Unreleased
+
+### Changed
+
+- Software updates use public GitHub URLs without account access or tokens.
+- Removed update sign-in settings and GitHub CLI credential loading.
+- The publication workflow works before and after the repository becomes public.
+
 ## 1.4.1 — Private preview
 
 ### Fixed

@@ -15,8 +15,17 @@ public enum SignalEmitter {
         let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { Darwin.close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        let deadline = Date().addingTimeInterval(1)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK, Date() < deadline else { throw CocoaError(.fileWriteUnknown) }
+            usleep(1_000)
+        }
         defer { flock(fd, LOCK_UN) }
+
+        let marker = event.isLifecycleSignal && (event.kind == .running || event.kind == .approval)
+            ? event.processID.map { directory.appendingPathComponent("active-\(event.agent.rawValue)-\($0).json") }
+            : nil
+        guard try EventMailbox.makeRoom(in: directory, for: marker) else { return false }
 
         let now = Date().timeIntervalSince1970
         object["occurred_at"] = now
@@ -27,7 +36,7 @@ public enum SignalEmitter {
             if event.isLifecycleSignal {
                 guard let birth else { return false }
                 let stateURL = directory.appendingPathComponent("active-\(event.agent.rawValue)-\(pid).json")
-                let previous = (try? Data(contentsOf: stateURL)).flatMap {
+                let previous = (try? EventMailbox.read(stateURL)).flatMap {
                     try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
                 }
                 let sameProcess = (previous?["process_start_usec"] as? NSNumber)?.uint64Value == birth
@@ -52,6 +61,7 @@ public enum SignalEmitter {
     }
 
     private static func writePrivate(_ data: Data, to url: URL) throws {
+        guard data.count <= EventMailbox.maximumEventBytes else { throw CocoaError(.fileWriteUnknown) }
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }

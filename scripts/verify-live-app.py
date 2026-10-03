@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory(prefix='CodexWave-live-') as project:
 with tempfile.TemporaryDirectory(prefix='CodexWave-claude-protocol-') as project:
     label=Path(project).name
     executable=Path(project)/'claude'
-    subprocess.run(['/usr/bin/clang', str(Path(__file__).parent / 'fixtures/claude-hook-host.c'), '-o', str(executable)],check=True)
+    sdk = subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
+    subprocess.run(['/usr/bin/xcrun', '--sdk', 'macosx', 'clang', '-isysroot', sdk, str(Path(__file__).parent / 'fixtures/claude-hook-host.c'), '-o', str(executable)],check=True)
     session=subprocess.Popen([str(executable),helper],cwd=project,stdin=subprocess.PIPE,text=True)
     marker=mailbox/f'active-claude-{session.pid}.json'
     def send(name,**extra):

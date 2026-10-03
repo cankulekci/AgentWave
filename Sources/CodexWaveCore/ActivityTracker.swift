@@ -95,7 +95,7 @@ public final class ActivityTracker {
             guard session.source == .notify else { return true }
             guard ProcessIdentity.startIdentifier(processID: session.processID) == session.processStartIdentifier,
                   let url = CodexNotifyHook.activeStateURL(agent: session.agent, processID: session.processID),
-                  let json = try? String(contentsOf: directory.appendingPathComponent(url.lastPathComponent)),
+                  let json = try? EventMailbox.readText(directory.appendingPathComponent(url.lastPathComponent)),
                   let marker = CodexNotifyEvent.parse(json: json),
                   marker.processStartIdentifier == session.processStartIdentifier else { return false }
             return marker.kind == .running || marker.kind == .approval
@@ -107,7 +107,7 @@ public final class ActivityTracker {
         guard let pid = event.processID,
               ProcessIdentity.startIdentifier(processID: pid) == event.processStartIdentifier,
               let url = CodexNotifyHook.activeStateURL(agent: event.agent, processID: pid),
-              let json = try? String(contentsOf: directory.appendingPathComponent(url.lastPathComponent)), let marker = CodexNotifyEvent.parse(json: json),
+              let json = try? EventMailbox.readText(directory.appendingPathComponent(url.lastPathComponent)), let marker = CodexNotifyEvent.parse(json: json),
               marker.processStartIdentifier == event.processStartIdentifier,
               marker.kind == event.kind else { return false }
         return event.occurredAt == nil || marker.occurredAt == event.occurredAt

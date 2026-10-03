@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Publish an Ed25519-signed update to the private CodexWave GitHub channel."""
+"""Publish an Ed25519-signed update to the CodexWave GitHub update channel."""
 import argparse
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -51,15 +52,18 @@ def build_number(value):
     return int(value)
 
 
-def appcast(info, asset_id, size, signature, notes, tag):
-    build_number(info["CFBundleVersion"])
-    if not isinstance(asset_id, int) or asset_id <= 0:
-        raise ValueError("Invalid GitHub release asset ID")
+def appcast(info, archive_name, size, signature, notes, tag):
+    build = build_number(info["CFBundleVersion"])
+    version = info["CFBundleShortVersionString"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid release version")
+    if archive_name != f"CodexWave-{version}-{build}-universal.zip" or tag != f"preview-v{version}-b{build}":
+        raise ValueError("Archive name and tag must match the app version")
     if not re.fullmatch(r"[A-Za-z0-9+/]{86}==", signature):
         raise ValueError("Invalid Ed25519 signature")
     root = ET.Element("rss", version="2.0")
     channel = ET.SubElement(root, "channel")
-    ET.SubElement(channel, "title").text = "CodexWave private updates"
+    ET.SubElement(channel, "title").text = "CodexWave updates"
     ET.SubElement(channel, "link").text = f"https://github.com/{REPOSITORY}"
     item = ET.SubElement(channel, "item")
     ET.SubElement(item, "title").text = f"CodexWave {info['CFBundleShortVersionString']}"
@@ -70,25 +74,41 @@ def appcast(info, asset_id, size, signature, notes, tag):
     ET.SubElement(item, "description").text = "<p>" + html.escape(notes).replace("\n", "<br>") + "</p>"
     ET.SubElement(item, "link").text = f"https://github.com/{REPOSITORY}/releases/tag/{tag}"
     ET.SubElement(item, "enclosure", {
-        "url": f"https://api.github.com/repos/{REPOSITORY}/releases/assets/{asset_id}",
-        "length": str(size), "type": "application/octet-stream",
+        "url": f"https://github.com/{REPOSITORY}/releases/download/{tag}/{archive_name}",
+        "length": str(size), "type": "application/zip",
         f"{{{SPARKLE}}}edSignature": signature,
         f"{{{SPARKLE}}}installationType": "application",
     })
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
+
+@contextmanager
+def fresh_build(head):
+    # A detached worktree has no ignored .build products from the maintainer checkout.
+    with tempfile.TemporaryDirectory(prefix="codexwave-publish-") as temporary:
+        source = Path(temporary) / "source"
+        run("git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(source), head)
+        try:
+            environment = os.environ.copy()
+            for key in ("SPARKLE_PRIVATE_KEY", "GH_TOKEN", "GITHUB_TOKEN"):
+                environment.pop(key, None)
+            subprocess.run(["/bin/bash", str(source / "build-app.sh"), "--universal"],
+                           cwd=source, env=environment, check=True)
+            yield source
+        finally:
+            run("git", "worktree", "remove", "--force", str(source))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--notes-file", type=Path, default=ROOT / "docs/update-notes.md")
+    parser.add_argument("--notes-file", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     os.chdir(ROOT)
     # Do not pass the signing secret to Git, GitHub CLI, or the network fetcher.
     private_key = os.environ.pop("SPARKLE_PRIVATE_KEY", None)
     metadata = api(f"repos/{REPOSITORY}")
-    if not metadata["private"]:
-        raise RuntimeError("This publisher is restricted to the private preview repository")
     head = run("git", "rev-parse", "HEAD").decode().strip()
     if head != api(f"repos/{REPOSITORY}/commits/main")["sha"]:
         raise RuntimeError("Publish only the current GitHub main commit")
@@ -101,9 +121,14 @@ def main():
     if any(latest.get(name) != "success" for name in REQUIRED_CHECKS):
         raise RuntimeError("All three native CI checks must pass for this exact main commit")
 
-    bundle = ROOT / ".build/CodexWave.app"
+    with fresh_build(head) as source:
+        publish_built_update(source, head, private_key, metadata, args.notes_file)
+
+
+def publish_built_update(source, head, private_key, metadata, notes_file):
+    bundle = source / ".build/CodexWave.app"
     info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
-    if info != plistlib.loads((ROOT / "Resources/Info.plist").read_bytes()):
+    if info != plistlib.loads((source / "Resources/Info.plist").read_bytes()):
         raise RuntimeError("App metadata does not match the checked-out source")
     if info.get("CFBundleIdentifier") != "com.codexwave.CodexWave" or info.get("SUFeedURL") != FEED_URL:
         raise RuntimeError("Incorrect app identity or update feed")
@@ -117,12 +142,12 @@ def main():
         run("lipo", str(bundle / "Contents/MacOS" / executable), "-verify_arch", "arm64", "x86_64")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", str(bundle))
 
-    spec = importlib.util.spec_from_file_location("fetch_sparkle", ROOT / "scripts/fetch-sparkle-tools.py")
+    spec = importlib.util.spec_from_file_location("fetch_sparkle", source / "scripts/fetch-sparkle-tools.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     tools = module.fetch() / "bin"
     if private_key:
-        public = run("swift", str(ROOT / "scripts/update-public-key.swift"), input=private_key.encode()).decode().strip()
+        public = run("swift", str(source / "scripts/update-public-key.swift"), input=private_key.encode()).decode().strip()
         signing_args = ["--ed-key-file", "-"]
         signing_input = private_key.encode()
     else:
@@ -136,7 +161,7 @@ def main():
         return run(str(tools / "sign_update"), *signing_args, *arguments, input=signing_input)
 
     previous = optional_ref()
-    work = ROOT / ".build/private-update"
+    work = source / ".build/update-release"
     work.mkdir(parents=True, exist_ok=True)
     if previous:
         old = api(f"repos/{REPOSITORY}/contents/appcast.xml?ref={previous}")
@@ -157,11 +182,11 @@ def main():
     checksum = archive.with_suffix(".zip.sha256")
     checksum.write_text(f"{digest}  {archive.name}\n")
     tag = f"preview-v{version}-b{build}"
-    notes = args.notes_file.read_text().strip()
+    notes = (notes_file or source / "docs/update-notes.md").read_text().strip()
     release = api(f"repos/{REPOSITORY}/releases", {
         "tag_name": tag, "target_commitish": head,
-        "name": f"CodexWave {version} · Private preview",
-        "body": notes + "\n\nPrivate preview. Updates are Ed25519 signed; this build is not Apple-notarized.\n",
+        "name": f"CodexWave {version} · Preview",
+        "body": notes + "\n\nPreview. Updates are Ed25519 signed; this build is not Apple-notarized.\n",
         "draft": True, "prerelease": True, "make_latest": "false",
     })
     run("gh", "release", "upload", tag, str(archive), str(checksum), "--repo", REPOSITORY)
@@ -171,7 +196,7 @@ def main():
     if asset.get("digest") != f"sha256:{digest}" or asset["size"] != archive.stat().st_size:
         raise RuntimeError("GitHub's uploaded archive does not match the signed package")
     feed = work / "appcast.xml"
-    feed.write_bytes(appcast(info, asset["id"], archive.stat().st_size, signature, notes, tag))
+    feed.write_bytes(appcast(info, asset["name"], archive.stat().st_size, signature, notes, tag))
     sign(str(feed))
     sign("--verify", str(feed))
     run("gh", "release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--prerelease", "--latest=false")
@@ -188,8 +213,10 @@ def main():
     published = api(f"repos/{REPOSITORY}/contents/appcast.xml?ref=updates")
     if base64.b64decode(published["content"]) != feed.read_bytes():
         raise RuntimeError("Published feed does not match the signed feed")
-    print(f"Published CodexWave {version} ({build}) to the private update channel.")
+    print(f"Published CodexWave {version} ({build}) to the update channel.")
     print(f"https://github.com/{REPOSITORY}/releases/tag/{tag}")
+    if metadata["private"]:
+        print("The feed is prepared. Anonymous access becomes available when the repository is made public.")
 
 
 if __name__ == "__main__":

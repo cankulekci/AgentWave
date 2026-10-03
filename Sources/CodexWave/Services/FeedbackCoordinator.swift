@@ -10,7 +10,6 @@ struct FeedbackRequest {
     var agent: WatchedAgent?
     var ownerBundleID: String?
     var profile: SignalProfile
-    var respectSmartLight = true
     var record = true
 }
 
@@ -18,23 +17,33 @@ struct FeedbackRequest {
 final class FeedbackCoordinator {
     var animator: AnimationEngine!
     var backlight: KeyboardBacklightController!
-    let notifications = DesktopNotifications()
+    lazy var notifications = DesktopNotifications()
     var groupCompletions = true
     var silenceForegroundSound = false
     var notificationsEnabled = false
-    var ambientEnabled = false
-    var ambientThreshold: Float = 800
+    var ambientEnabled = true
+    var ambientThreshold: Float = SmartLightPolicy.defaultThreshold
     var isFocused: () -> Bool = { false }
     var isAgentEnabled: (WatchedAgent) -> Bool = { _ in true }
     var onRecord: ((CompletionRecord) -> Void)?
     var onStatus: ((SignalKind, String, String, Float) -> Void)?
     var onIdle: (() -> Void)?
-    private var pending: [FeedbackRequest] = []
+    static let maximumPending = 64
+    private(set) var pending: [FeedbackRequest] = []
+    private(set) var droppedSignals = 0
     private var task: Task<Void, Never>?
 
     var isBusy: Bool { task != nil }
 
     func submit(_ request: FeedbackRequest) {
+        if pending.count >= Self.maximumPending {
+            droppedSignals += 1
+            if let index = pending.firstIndex(where: { $0.kind != .approval }) {
+                pending.remove(at: index)
+            } else if request.kind == .approval {
+                pending.removeLast()
+            } else { return }
+        }
         if request.kind == .approval {
             pending.insert(request, at: 0)
             animator.cancel()
@@ -47,6 +56,7 @@ final class FeedbackCoordinator {
         task?.cancel()
         task = nil
         pending = []
+        droppedSignals = 0
         animator.cancel()
         TrackpadHaptics.shared.stop()
     }
@@ -86,8 +96,9 @@ final class FeedbackCoordinator {
         let focused = isFocused()
         let foreground = silenceForegroundSound && request.ownerBundleID != nil
             && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == request.ownerBundleID
-        let bright = request.respectSmartLight && !SmartLightPolicy.shouldPlay(
-            enabled: ambientEnabled, lux: reading, threshold: ambientThreshold)
+        let bright = !SmartLightPolicy.shouldPlay(
+            enabled: ambientEnabled, lux: reading, threshold: ambientThreshold,
+            systemSuppressed: backlight.isBacklightSuppressed())
         let decision = DeliveryDecision.evaluate(profile: request.profile, kind: request.kind,
             hardwareAvailable: backlight.isAvailable, brightRoom: bright, focus: focused, foreground: foreground)
         var reasons = decision.reasons
@@ -100,6 +111,7 @@ final class FeedbackCoordinator {
             else { reasons.append(await notifications.send(title: title, body: batch.count > 1 ? "Open CodexWave for recent activity." : request.detail)) }
         }
         guard !Task.isCancelled else { return }
+        if droppedSignals > 0 { reasons.append("Dropped \(droppedSignals) older signal(s) during a burst.") }
         let note = reasons.isEmpty ? "Signal sent with the selected profile." : reasons.joined(separator: " ")
         onStatus?(request.kind, title, note, reading)
         for item in batch where item.record && item.source != .test {
@@ -111,7 +123,7 @@ final class FeedbackCoordinator {
                           hapticInterval: request.kind.hapticInterval,
                           intensity: FeedbackPolicy.effectiveIntensity(base: request.profile.intensity, silenced: focused))
         } else {
-            animator.cancel()
+            animator.cancel(turnOff: bright)
             if duration > 0 { TrackpadHaptics.shared.play(duration: duration, interval: request.kind.hapticInterval) }
         }
         if decision.sound { CompletionSound.play() }

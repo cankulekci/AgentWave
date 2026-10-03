@@ -38,6 +38,10 @@ let package = Package(
         .testTarget(
             name: "CodexWaveCoreTests",
             dependencies: ["CodexWaveCore"]
+        ),
+        .testTarget(
+            name: "CodexWaveAppTests",
+            dependencies: ["CodexWave"]
         )
     ]
 )

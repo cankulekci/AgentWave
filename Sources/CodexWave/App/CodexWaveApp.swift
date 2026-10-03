@@ -17,13 +17,15 @@ struct CodexWaveApp: App {
             SignalCommands(state: state)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updates.check() }
-                    .disabled(!updates.canCheck || updates.isConnecting)
+                    .disabled(!updates.canCheck)
             }
         }
 
         Settings {
             CodexWaveSettingsView(state: state, loginItems: loginItems, updates: updates)
         }
+        .defaultSize(width: 680, height: 590)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -47,8 +49,21 @@ private struct SignalCommands: Commands {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var terminationSignal: DispatchSourceSignal?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppAppearance.apply()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Local installs send SIGTERM. Exit through AppKit so the backlight
+        // controller restores automatic brightness before this process ends.
+        Darwin.signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        terminationSignal = source
         UpdateManager.shared.start()
     }
 

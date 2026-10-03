@@ -46,11 +46,11 @@ public struct DeliveryDecision: Equatable, Sendable {
         var reasons: [String] = []
         if !hardwareAvailable { reasons.append("Keyboard backlight unavailable.") }
         if !profile.light { reasons.append("Keyboard signal disabled in this profile.") }
-        if brightRoom && kind != .approval { reasons.append("Keyboard signal skipped: room is brighter than the threshold.") }
+        if brightRoom { reasons.append("Keyboard signal skipped: ambient-light protection or macOS suppression is active.") }
         if focus { reasons.append("Focus silenced sound and haptics; light intensity reduced.") }
         if foreground && kind != .approval { reasons.append("Sound silenced: the owning app is in front.") }
         return Self(
-            light: profile.light && hardwareAvailable && (!brightRoom || kind == .approval),
+            light: profile.light && hardwareAvailable && !brightRoom,
             sound: profile.sound && !focus && (!foreground || kind == .approval),
             haptic: profile.hapticDuration > 0 && !focus,
             reasons: reasons

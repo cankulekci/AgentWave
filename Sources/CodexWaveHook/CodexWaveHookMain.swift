@@ -21,8 +21,8 @@ enum CodexWaveHookMain {
         if args.first == "--claude" {
             guard let pid = ProcessIdentity.claudeAncestor(processID: getpid()) else { return }
             // No transcript or tool text is persisted or printed.
-            let data = FileHandle.standardInput.readDataToEndOfFile()
-            guard let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let data = try? EventMailbox.readInput(from: .standardInput),
+                  let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let json = ClaudeLifecycleHook.translatedPayload(input, processID: pid) else { return }
             _ = try? SignalEmitter.emit(json: json)
             return

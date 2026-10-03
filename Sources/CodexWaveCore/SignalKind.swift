@@ -109,7 +109,7 @@ public enum CompletionHistory {
 public enum CompletionDebounce {
     public static let window: TimeInterval = 2.5
 
-    /// Process-exit fires after a notify turn-complete in the same REPL — ignore the duplicate.
+    /// Ignore process exit when the same REPL has already reported turn completion.
     public static func shouldIgnoreProcessExit(lastNotify: Date?, now: Date = Date()) -> Bool {
         guard let lastNotify else { return false }
         return now.timeIntervalSince(lastNotify) < window

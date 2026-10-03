@@ -33,7 +33,7 @@ struct CodexWaveSettingsView: View {
                 UpdatesSettingsView(updates: updates)
             }
         }
-        .frame(width: 660, height: 570)
+        .frame(minWidth: 640, minHeight: 500)
     }
 }
 
@@ -129,7 +129,7 @@ private struct SignalSettingsView: View {
                 }
                 .accessibilityValue("\(Int((state.intensity * 100).rounded())) percent")
 
-                Button("Test") {
+                Button("Test Keyboard Signal") {
                     state.testAnimation()
                 }
                 .buttonStyle(.bordered)
@@ -153,22 +153,36 @@ private struct SignalSettingsView: View {
             }
 
             Section("Ambient sensor") {
-                Toggle("Skip signals in bright rooms", isOn: $state.ambientLightEnabled)
-                Text("The sensor reading is approximate. Approval signals are never skipped.")
+                Toggle("Skip keyboard effects in bright rooms", isOn: $state.ambientLightEnabled)
+                Text("Applies to running waves, tests, and approval lights. Sound and haptics keep their own settings.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                LabeledContent("Ambient light", value: state.currentLux >= 0 ? "\(Int(state.currentLux)) lux" : "Unavailable")
+                if let warning = state.ambientLightWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if state.ambientLightEnabled {
                     Slider(value: $state.ambientLightThreshold, in: 50...2000, step: 50) {
-                        Text("Threshold")
+                        Text("Limit (lux)")
                     } minimumValueLabel: {
                         Text("50")
                         .foregroundStyle(SettingsPalette.secondaryText)
                     } maximumValueLabel: {
-                        Text("\(Int(state.ambientLightThreshold))")
+                        Text("\(Int(state.ambientLightThreshold)) lux")
                         .foregroundStyle(SettingsPalette.secondaryText)
                     }
-                    .accessibilityValue("\(Int(state.ambientLightThreshold))")
+                    .accessibilityValue("\(Int(state.ambientLightThreshold)) lux")
+                    Button("Use 150 lux default") {
+                        state.ambientLightThreshold = SmartLightPolicy.defaultThreshold
+                    }
+                    Text("CodexWave uses 150 lux by default. macOS can also suppress the keyboard light independently.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

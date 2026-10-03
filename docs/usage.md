@@ -1,5 +1,11 @@
 # Using CodexWave
 
+## Appearance
+
+CodexWave uses a dark appearance independently of the macOS theme. The menu keeps its native macOS surface; settings navigation uses Liquid Glass on macOS 26 and later. Older supported systems use a standard material. Reduce Transparency and Increase Contrast remain available through macOS accessibility settings.
+
+Resize Settings to give descriptions more room. In the menu, approvals and running tasks appear before recent signals and keyboard controls. Long project names wrap, and overflowing content scrolls while Settings and Quit remain available at the bottom.
+
 CodexWave appears in the menu bar. Its menu shows active sessions, the three most recent signals, and controls for the keyboard pattern, intensity, and monitoring. Settings contains **General**, **Signals**, **Profiles**, **Activity**, **Agents**, and **Updates**.
 
 ## Activity and results
@@ -74,15 +80,15 @@ The helper opens CodexWave in the background, runs the command with your termina
 
 ## Signals
 
-**Settings → Signals** controls the default keyboard pattern, intensity, sound, and haptics. **Test** plays the selected pattern. Enable continuous keyboard animation in **General** if you also want a signal while agents run.
+**Settings → Signals** controls the default keyboard pattern, intensity, sound, and haptics. **Test Keyboard Signal** plays the selected pattern. Enable continuous keyboard animation in **General** if you also want a signal while agents run.
 
-**Settings → Profiles** can override those defaults for a particular agent and event. Choose a preset or adjust the channels individually, then use **Preview**. **Reset to Global** removes the override. Available events depend on the agent's integration.
+**Settings → Profiles** can override those defaults for a particular agent and event. Choose a preset or adjust the channels individually, then use **Preview Signal**. **Reset to Global** removes the override. Available events depend on the agent's integration.
 
 ### Focus and ambient light
 
 - **Respect Focus**, in General, silences sound, haptics, and notification requests while Focus is on. Keyboard signals use reduced intensity.
-- **Skip signals in bright rooms**, in Signals, filters keyboard light using an approximate ambient-sensor reading. Approval signals are never filtered.
-- Test and Preview bypass the ambient filter but still respect Focus.
+- **Skip keyboard effects in bright rooms**, in Signals, pauses all keyboard effects, including running waves, when the sensor reaches the chosen limit. The default is 150 lux, a CodexWave setting, not a verified Apple threshold. macOS suppression is also respected.
+- Test, Preview, and approval lights respect the same protection. Sound, haptics, and notifications keep their existing settings. A running effect stops and returns control to macOS when the room brightens; running waves can resume when it darkens. Unavailable sensor readings pause light effects while protection is enabled.
 
 Open **Last signal details** in the menu, or **Last signal** in Activity settings, to see why a channel was suppressed or unavailable. A skipped light effect does not change the recorded event result.
 
@@ -101,7 +107,7 @@ Open **Last signal details** in the menu, or **Last signal** in Activity setting
 
 ## Software updates
 
-Choose **Check for Updates…** from the menu or **Settings → Updates**. Use your existing GitHub CLI sign-in or a saved repository token. The private channel can check daily; available updates are installed when you choose to restart. See [Updates](updates.md) for connection setup and troubleshooting.
+Choose **Check for Updates…** from the menu or **Settings → Updates**. No account or token is required. The app can check daily; available updates are installed when you choose to restart. Online checks require the repository and releases to be public. See [Updates](updates.md) for details.
 
 ## Troubleshooting
 

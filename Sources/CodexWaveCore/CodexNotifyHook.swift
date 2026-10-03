@@ -48,7 +48,7 @@ public enum CodexNotifyHook {
 
     public static var applicationSupportDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("CodexWave", isDirectory: true)
     }
 
@@ -88,7 +88,8 @@ public enum CodexNotifyHook {
     /// Keep hook IPC metadata-only. Assistant text and absolute working paths
     /// never need to cross the process boundary or land on disk.
     public static func sanitizedPayloadData(from json: String) -> Data? {
-        guard let data = json.data(using: .utf8),
+        guard json.utf8.count <= EventMailbox.maximumInputBytes,
+              let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let event = CodexNotifyEvent.parse(object: object) else {
             return nil
@@ -122,13 +123,13 @@ public enum CodexNotifyHook {
         return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
-    public static func status(configText: String?) -> HookInstallStatus {
+    public static func status(configText: String?, hookPath: String = "/Applications/CodexWave.app/Contents/MacOS/codexwave-hook") -> HookInstallStatus {
         guard let configText, !configText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .missingConfig
         }
         switch scanRootNotify(in: configText) {
         case .found(let range):
-            return configText[range].contains(executableName) ? .installed : .otherNotify
+            return ownsAssignment(String(configText[range]), hookPath: hookPath) ? .installed : .otherNotify
         case .unsupported:
             return .otherNotify
         case .absent:
@@ -172,7 +173,7 @@ public enum CodexNotifyHook {
         hookPath: String,
         replacingExisting: Bool
     ) throws -> HookInstallPlan {
-        let liveStatus = status(configText: configText)
+        let liveStatus = status(configText: configText, hookPath: hookPath)
         if liveStatus == .otherNotify, !replacingExisting {
             throw HookEditError.replacementConfirmationRequired
         }
@@ -200,44 +201,51 @@ public enum CodexNotifyHook {
     /// assignment at the same location. All changes made elsewhere after install
     /// remain intact. A legacy full-config backup is accepted, but only its notify
     /// assignment is used.
-    public static func restoringInstall(in configText: String, from backupText: String) -> String {
+    public static func restoringInstall(in configText: String, from backupText: String, hookPath: String = "/Applications/CodexWave.app/Contents/MacOS/codexwave-hook") -> String {
         guard let previous = notifyAssignment(in: backupText),
-              !previous.contains(executableName),
+              !ownsAssignment(previous, hookPath: hookPath),
               case .found(let currentRange) = scanRootNotify(in: configText),
-              configText[currentRange].contains(executableName) else {
-            return removingInstall(from: configText)
+              ownsAssignment(String(configText[currentRange]), hookPath: hookPath) else {
+            return removingInstall(from: configText, hookPath: hookPath)
         }
 
         var text = configText
         let replacement = text[currentRange].hasSuffix("\n") ? previous + "\n" : previous
-        text.replaceSubrange(currentRange, with: replacement)
-        return removingMarker(from: text)
+        text.replaceSubrange(managedRange(in: configText, assignment: currentRange), with: replacement)
+        return text
     }
 
-    public static func removingInstall(from configText: String) -> String {
+    public static func removingInstall(from configText: String, hookPath: String = "/Applications/CodexWave.app/Contents/MacOS/codexwave-hook") -> String {
         var text = configText
         guard case .found(let range) = scanRootNotify(in: text),
-              text[range].contains(executableName) else {
+              ownsAssignment(String(text[range]), hookPath: hookPath) else {
             return text
         }
-        text.removeSubrange(range)
-
-        text = removingMarker(from: text)
-
-        while text.contains("\n\n\n") {
-            text = text.replacingOccurrences(of: "\n\n\n", with: "\n\n")
-        }
+        text.removeSubrange(managedRange(in: configText, assignment: range))
         return text
     }
 
-    private static func removingMarker(from configText: String) -> String {
-        var text = configText
-        if let markerRange = text.range(of: marker + "\n") {
-            text.removeSubrange(markerRange)
-        } else if let markerRange = text.range(of: marker) {
-            text.removeSubrange(markerRange)
-        }
-        return text
+    // Only our single executable argument is owned. Comments and other argv never prove ownership.
+    private static func ownsAssignment(_ assignment: String, hookPath: String) -> Bool {
+        let trivia = #"(?:\s|#[^\r\n]*(?:\r?\n|$))*"#
+        let string = #"("(?:[^"\\\r\n]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|'[^'\r\n]*')"#
+        let pattern = #"^\s*notify\s*=\s*\["# + trivia + string + trivia + ",?" + trivia + #"\]"# + trivia + "$"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: assignment, range: NSRange(assignment.startIndex..., in: assignment)),
+              let range = Range(match.range(at: 1), in: assignment) else { return false }
+        let token = String(assignment[range])
+        let executable: String?
+        if token.first == "'" { executable = String(token.dropFirst().dropLast()) }
+        else { executable = try? JSONDecoder().decode(String.self, from: Data(token.utf8)) }
+        return executable == hookPath
+    }
+
+    private static func managedRange(in text: String, assignment: Range<String.Index>) -> Range<String.Index> {
+        guard assignment.lowerBound > text.startIndex else { return assignment }
+        let lineEnd = text.index(before: assignment.lowerBound)
+        let lineStart = text[..<lineEnd].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+        guard text[lineStart..<lineEnd] == marker else { return assignment }
+        return lineStart..<assignment.upperBound
     }
 
     public static func tomlEscape(_ value: String) -> String {

@@ -16,24 +16,30 @@ struct CompletionRow: View {
             Image(systemName: SignalVisuals.symbol(for: record.kind))
                 .foregroundStyle(SignalVisuals.color(for: record.kind))
                 .frame(width: 15)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(record.kind.title)
-                        .font((compact ? Font.caption : Font.body).weight(.semibold))
+                        .font((compact ? Font.callout : Font.body).weight(.semibold))
                     Text(sourceTitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(AppAppearance.secondaryText)
                     Spacer(minLength: 4)
-                    Text(Self.formatter.localizedString(for: record.date, relativeTo: Date()))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(abs(record.date.timeIntervalSince(context.date)) < 60
+                             ? "Now"
+                             : Self.formatter.localizedString(for: record.date, relativeTo: context.date))
+                            .font(.caption)
+                            .foregroundStyle(AppAppearance.secondaryText)
+                    }
                 }
 
                 Text(record.detail)
-                    .font(compact ? .caption2 : .caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(compact ? 1 : 2)
+                    .font(.callout)
+                    .foregroundStyle(AppAppearance.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
         .help(record.deliveryNote ?? "")

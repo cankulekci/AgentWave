@@ -15,13 +15,14 @@ Optional features read the ambient-light sensor and Focus state. Keyboard effect
 | macOS preferences for `com.codexwave.CodexWave` | Settings, signal profiles, and up to three recent signal records |
 | `~/Library/Application Support/CodexWave` | Temporary event files, active-session state, and a helper lock file |
 | macOS Notification Center | Delivered notifications, when enabled |
-| macOS Keychain | An optional GitHub update token, if you save one in Updates settings |
 
 A recent signal record contains its time, source, result, short agent or project label, and delivery explanation. Active-session metadata can include the agent, process ID and birth identity, event and turn-start times, owning application identifier, and a project-folder name limited to 80 characters.
 
 CodexWave does not store prompts, assistant responses, tool input or output, raw command lines, full working-directory paths, transcripts, or Claude session identifiers.
 
 Event and session files use private file permissions (`0600`). Events are deleted after the app reads them; unconsumed events older than five minutes are discarded. Active-session files support restoration after relaunch and are removed when the session settles or its original process is gone. Project-folder names may still identify your work, even without a full path.
+
+Incoming hook JSON is limited to 1 MiB; stored event and state files are limited to 16 KiB. The mailbox retains at most 256 event/state files from the helper, evicting the oldest pending events first. The app queues at most 64 signals and preserves approval priority when overloaded. Excess signals may be dropped; Last signal details reports queue drops. Oversized inputs and non-regular or symlinked mailbox files are rejected. If the system directory lookup is unavailable, the mailbox still uses the current user's `Library/Application Support/CodexWave`, never a temporary directory.
 
 ## Optional integrations
 
@@ -61,13 +62,13 @@ Move the remaining `CodexWave` folder in `~/Library/Application Support` to the 
 
 ## Software updates
 
-The private update channel contacts GitHub to check repository access, read the update feed, and download a selected release. Daily checks are enabled by default and can be turned off in **Settings → Updates**. Installation requires your choice to install and restart.
+The updater reads the public GitHub feed and downloads a release when you choose to install it. Daily checks are enabled by default and can be turned off in **Settings → Updates**. Installation requires your choice to install and restart.
 
-The app uses your existing GitHub CLI sign-in or an optional repository token stored in this Mac's Keychain. CLI credentials remain in memory during the check and are not copied to preferences or files. Saved tokens can be removed in Updates settings. Removing the app or its preferences does not automatically remove a saved Keychain token.
+The app does not use a GitHub account, read GitHub CLI credentials, or store update access tokens. Versions 1.4.0 and 1.4.1 offered an optional Keychain token; the app attempts to remove that legacy credential on startup. Your separate GitHub CLI sign-in is unchanged.
 
-GitHub receives normal connection information, including your IP address and authenticated GitHub identity. CodexWave does not send agent activity, project names, prompts, or a Sparkle system profile. Update preferences, the last check time, and a short status message stay in local preferences. Sparkle temporarily caches downloaded updates under the user's Library/Caches directory.
+GitHub receives normal connection information, including your IP address. CodexWave does not send agent activity, project names, prompts, or a Sparkle system profile. Update preferences, the last check time, and a short status message stay in local preferences. Sparkle temporarily caches downloaded updates under the user's Library/Caches directory.
 
-Feeds and archives are verified against the public signing key embedded in the app. A failed signature stops the update. GitHub's release downloads may redirect to its asset storage; authentication is supplied to the repository’s feed on raw.githubusercontent.com and its GitHub API endpoints, and redirects use the operating system's HTTP handling.
+Feeds and archives are verified against the public signing key embedded in the app. A failed signature stops the update. The feed uses raw.githubusercontent.com; archive requests use github.com and may redirect to GitHub's asset storage. These requests do not include authentication credentials.
 
 ## Development tools
 

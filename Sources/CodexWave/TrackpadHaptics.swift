@@ -1,8 +1,7 @@
 import AppKit
 import Foundation
 
-/// Force Touch trackpad buzz: repeated haptic ticks ("ditditdit").
-/// Mac trackpads cannot do a phone-style continuous rumble — this is the real actuator.
+/// Repeated Force Touch ticks approximate a buzz; the trackpad cannot rumble continuously.
 @MainActor
 final class TrackpadHaptics {
     static let shared = TrackpadHaptics()

@@ -19,7 +19,7 @@ Issues worth reporting include:
 - An integration overwriting unrelated settings or files.
 - Replacement of an existing Codex notify command without confirmation.
 - Untrusted input causing unintended command execution.
-- GitHub update credentials being sent outside their intended repository endpoints.
+- Update requests unexpectedly carrying credentials, or removed preview credentials being retained.
 - An unsigned or modified update feed or archive being accepted.
 
 Unavailable keyboard control on a particular Mac or macOS version is usually a compatibility bug and can use the regular bug-report form.
@@ -32,4 +32,4 @@ When a packaged release is available, download its DMG and matching checksum fil
 shasum -a 256 -c CodexWave-X.Y.Z-universal.dmg.sha256
 ```
 
-Official DMG release packaging requires a Developer ID signature and Apple notarization. The current private preview channel instead authenticates its update feed and ZIP archives with the Ed25519 key embedded in the app. It does not claim Apple notarization. See [Updates](docs/updates.md) for that channel and [Releasing](docs/releasing.md#verify-a-release) for DMG signature and Gatekeeper checks.
+Official DMG release packaging requires a Developer ID signature and Apple notarization. The preview update channel authenticates its feed and ZIP archives with the Ed25519 key embedded in the app. It does not claim Apple notarization. See [Updates](docs/updates.md) for that channel and [Releasing](docs/releasing.md#verify-a-release) for DMG signature and Gatekeeper checks.
