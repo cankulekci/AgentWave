@@ -23,6 +23,19 @@ public extension ProcessIdentity {
         return result
     }
 
+    /// `e_tdev` is NODEV (all bits set) when the process has no controlling
+    /// terminal, which is what `ps` shows as `??` in its TT column. Nil means
+    /// the process could not be read.
+    static func hasControllingTerminal(processID: Int32) -> Bool? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let count = withUnsafeMutablePointer(to: &info) {
+            proc_pidinfo(processID, PROC_PIDTBSDINFO, 0, $0, size)
+        }
+        guard count == size else { return nil }
+        return info.e_tdev != UInt32.max
+    }
+
     static func executablePath(processID: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let count = proc_pidpath(processID, &buffer, UInt32(buffer.count))

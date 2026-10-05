@@ -18,7 +18,15 @@ Each session shows its agent, project-folder name when available, elapsed time, 
 
 Completion means the turn or command finished. It does not verify the correctness of the agent's work.
 
-Bare interactive terminals and known background services are ignored by process tracking. Use the supported integration to follow interactive work. The Codex hook reports turn completion only; it does not report running turns, approvals, or failures.
+Bare interactive terminals and known background services are ignored by process tracking. Use the supported integration to follow interactive work.
+
+Process tracking also ignores headless runs that another app starts on its own, such as the `agy -p /usage` checks CodexBar runs every few minutes. A matched run is tracked when any of these is true:
+
+- It has a controlling terminal. This covers terminal windows, IDE terminals, tmux, ssh, and agent apps that run their CLIs in a terminal session.
+- No app owns it, as with launchd, cron, or a process whose app has quit.
+- The app that owns it is a terminal, editor, IDE, or agent host that CodexWave recognizes.
+
+A run without a terminal that belongs to any other app is that app's automation. Runs owned by CodexBar are always ignored, including probes started by its `codexbar` command in a terminal. It never shows as Running and plays no signal when it exits. Each process is checked once, when CodexWave first sees it. To check a process yourself, run `ps -axo pid,tty,command`: `??` in the TTY column means it has no terminal. The Codex hook reports turn completion only; it does not report running turns, approvals, or failures.
 
 Active sessions can be restored after CodexWave restarts. The original process must still be alive with the same process identity. Stale events and state from exited processes are discarded.
 

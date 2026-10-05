@@ -5,6 +5,9 @@ import Foundation
 
 private final class AgentProcessScanner: @unchecked Sendable {
     private let watcher = ProcessWatcher()
+    // `stop()` can let a new scan start before the previous one returns.
+    private let originsLock = NSLock()
+    private var origins = ProcessOriginFilter()
 
     func snapshot(enabledAgents: Set<WatchedAgent>) -> [ProcessSessionSnapshot] {
         var result: [ProcessSessionSnapshot] = []
@@ -14,9 +17,12 @@ private final class AgentProcessScanner: @unchecked Sendable {
             let session = ActivitySession(agent: agent, processID: pid, birth: birth,
                                           project: ProcessIdentity.projectName(processID: pid),
                                           source: .process, ownerBundleID: ProcessIdentity.ownerBundleID(processID: pid))
-            result.append(ProcessSessionSnapshot(session: session, ancestors: ProcessIdentity.ancestors(processID: pid)))
+            result.append(ProcessSessionSnapshot(session: session, ancestors: ProcessIdentity.ancestors(processID: pid),
+                hasControllingTerminal: ProcessIdentity.hasControllingTerminal(processID: pid) ?? true))
         }
-        return SessionProcessPolicy.roots(result)
+        // Drop other apps' background probes before grouping, so they never show as Running or Ended.
+        let tracked = originsLock.withLock { origins.userInitiated(result) }
+        return SessionProcessPolicy.roots(tracked)
     }
 }
 

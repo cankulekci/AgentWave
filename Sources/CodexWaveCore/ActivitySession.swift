@@ -63,9 +63,12 @@ public struct ActivitySession: Identifiable, Equatable, Sendable {
 public struct ProcessSessionSnapshot: Equatable, Sendable {
     public var session: ActivitySession
     public var ancestors: [Int32]
-    public init(session: ActivitySession, ancestors: [Int32]) {
+    /// False when the process has no controlling terminal. See `ProcessOriginPolicy`.
+    public var hasControllingTerminal: Bool
+    public init(session: ActivitySession, ancestors: [Int32], hasControllingTerminal: Bool = true) {
         self.session = session
         self.ancestors = ancestors
+        self.hasControllingTerminal = hasControllingTerminal
     }
 }
 
