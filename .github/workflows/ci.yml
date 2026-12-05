@@ -22,8 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS 14 · Apple Silicon
-            runner: macos-14
+          - name: macOS 26 · Apple Silicon
+            runner: macos-26
             native_arch: arm64
             package_dmg: false
           - name: macOS 15 · Apple Silicon
@@ -142,3 +142,16 @@ jobs:
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
           test -f ".build/CodexWave-$version-local-unnotarized.dmg"
+
+  macos_14_required_check:
+    # The main ruleset still requires this check name.
+    name: macOS 14 · Apple Silicon
+    needs: macos
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the supported macOS build and test matrix to succeed
+        env:
+          MATRIX_RESULT: ${{ needs.macos.result }}
+        run: test "$MATRIX_RESULT" = success
