@@ -67,7 +67,7 @@ Release tags are restricted to the maintainer and cannot be moved or deleted. Th
 
 Before publishing, it installs the exact notarized DMG payload in Applications and runs helper and launch checks on macOS 14 Apple silicon, macOS 15 Apple silicon, and macOS 15 Intel. Those checks verify software startup; keyboard and haptic behavior still require physical hardware tests.
 
-The repository is private, so its release downloads require repository access.
+Published packages are listed on [GitHub Releases](https://github.com/cankulekci/AgentWave/releases).
 
 ## Verify a release
 

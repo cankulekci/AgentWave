@@ -4,7 +4,7 @@ This page describes **1.4.1**, the version currently on `main`. For the unreleas
 
 ## Reporting a vulnerability
 
-The repository is currently private. Open a repository issue with a brief description; it is visible to people with repository access. If the details need a smaller audience, ask the maintainer for a separate channel before sharing them.
+If **Report a vulnerability** is available on [GitHub Security](https://github.com/cankulekci/AgentWave/security), use it to start a private report. Otherwise, ask the maintainer for a private channel before sharing details.
 
 Include the affected version or commit, macOS version, and minimal reproduction steps. Remove credentials, private project data, and personal paths from logs or examples.
 
@@ -28,10 +28,10 @@ Unavailable keyboard control on a particular Mac or macOS version is usually a c
 
 ## Release verification
 
-When a packaged release is available, download its DMG and matching checksum file from the same [GitHub release](https://github.com/cankulekci/CodexWave/releases):
+When a packaged release is available, download its DMG and matching checksum file from the same [GitHub release](https://github.com/cankulekci/AgentWave/releases):
 
 ```sh
 shasum -a 256 -c CodexWave-X.Y.Z-universal.dmg.sha256
 ```
 
-Official DMG release packaging requires a Developer ID signature and Apple notarization. The current private preview channel instead authenticates its update feed and ZIP archives with the Ed25519 key embedded in the app. It does not claim Apple notarization. See [Updates](docs/updates.md) for that channel and [Releasing](docs/releasing.md#verify-a-release) for DMG signature and Gatekeeper checks.
+Official DMG release packaging requires a Developer ID signature and Apple notarization. The preview update channel instead authenticates its update feed and ZIP archives with the Ed25519 key embedded in the app. It does not claim Apple notarization. See [Updates](docs/updates.md) for that channel and [Releasing](docs/releasing.md#verify-a-release) for DMG signature and Gatekeeper checks.
