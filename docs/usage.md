@@ -1,7 +1,5 @@
 # Using CodexWave
 
-This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](../README.md#version-status).
-
 CodexWave appears in the menu bar. Its menu shows active sessions, the three most recent signals, and controls for the keyboard pattern, intensity, and monitoring. Settings contains **General**, **Signals**, **Profiles**, **Activity**, **Agents**, and **Updates**.
 
 ## Activity and results

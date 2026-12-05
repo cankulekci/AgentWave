@@ -1,7 +1,5 @@
 # Updates
 
-This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](../README.md#version-status).
-
 CodexWave 1.4.1 checks for updates through Sparkle. The feed and archives are signed with Ed25519. The existing previews are available as public ZIP downloads and have no Apple notarization.
 
 The 1.4.1 updater still uses the authentication flow described below. You can also download the preview directly from [Releases](https://github.com/cankulekci/AgentWave/releases).

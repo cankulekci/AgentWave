@@ -1,7 +1,5 @@
 # Releasing CodexWave
 
-This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](../README.md#version-status).
-
 This guide covers maintainer packaging. For a local install, use the [README](../README.md#install).
 
 The app has a separate [private update channel](updates.md) using Ed25519-signed preview archives. The Developer ID and notarized DMG workflow described here still requires its signing credentials.

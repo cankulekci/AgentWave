@@ -1,7 +1,5 @@
 # Security
 
-This page describes **1.4.1**, the version currently on `main`. For the unreleased 1.4.3 changes, see [Version status](README.md#version-status).
-
 ## Reporting a vulnerability
 
 If **Report a vulnerability** is available on [GitHub Security](https://github.com/cankulekci/AgentWave/security), use it to start a private report. Otherwise, ask the maintainer for a private channel before sharing details.
