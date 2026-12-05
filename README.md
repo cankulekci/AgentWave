@@ -48,7 +48,7 @@ The script builds for your Mac, signs the app locally, and installs it. Add `--u
 | Codex | `codex exec` and `codex review` are tracked automatically. Turn on **Codex turn hook** for interactive completion signals. |
 | Claude Code | `claude -p` and `claude ultrareview` are tracked automatically. Install the **Claude activity integration** for interactive turns, approvals, and API failures. |
 | Pi | Install the **Pi activity integration** for interactive turns. |
-| Other CLI runs | OMP, Antigravity, Grok Build Terminal, legacy Cursor CLI, and OpenCode have automatic tracking for supported one-shot commands. |
+| Other CLI runs | OMP, Antigravity, Grok Build Terminal, and OpenCode have automatic tracking for supported one-shot commands. |
 | Builds and scripts | Install the command helper in **Settings → Activity** and run a command with `codexwave run -- <command>`. |
 
 A process that exits without reporting a result shows **Ended**. See the [user guide](docs/usage.md) for supported commands, setup steps, and status meanings.
