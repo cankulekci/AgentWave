@@ -1,46 +1,34 @@
 <p align="center">
-  <img src="Resources/AppIcon.iconset/icon_128x128@2x.png" alt="CodexWave icon" width="112" height="112">
+  <img src="Resources/AppIcon.iconset/icon_128x128@2x.png" alt="CodexWave app icon" width="96" height="96">
 </p>
 
-<h1 align="center">CodexWave</h1>
+<h1 align="center">AgentWave</h1>
 
-<p align="center">Local coding-agent activity, keyboard light, and haptic feedback.</p>
+<p align="center"><strong>Know when your coding agents need you.</strong></p>
 
 <p align="center">
-  macOS 14+ · Swift · MIT<br>
-  <a href="#install">Install</a> ·
-  <a href="docs/usage.md">Usage</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/cankulekci/AgentWave/releases"><strong>Downloads</strong></a> ·
+  <a href="#install">Install from source</a> ·
+  <a href="docs/usage.md">User guide</a>
 </p>
 
-CodexWave follows local coding agents from the macOS menu bar. It can pulse your MacBook's keyboard backlight when work ends, with optional trackpad haptics, sound, and desktop notifications.
+<p align="center">macOS 14+ · Apple silicon and Intel · MIT</p>
 
-- **Follow each session.** See the agent, project-folder name when available, elapsed time, and status. Multiple runs appear separately.
-- **Choose your signals.** Set a keyboard pattern and intensity, or create profiles for individual agents and events.
-- **Catch approval requests.** The Claude integration keeps pending requests visible, with optional reminders until work resumes or you mute them.
-- **Watch builds and scripts.** Run a terminal command through `codexwave run` to get the same feedback when it finishes.
+CodexWave sits in your Mac’s menu bar. It tracks local coding-agent sessions and can pulse your keyboard backlight when work finishes or needs your attention. Trackpad haptics, sound, and macOS notifications are optional.
 
-## Version status
-
-As of 7 September 2026, `main` and the latest downloadable GitHub preview are **1.4.1 (build 15)**. **1.4.4 (build 18)** is a local development build; its app changes have not been merged into `main` or published as a GitHub release. Cloning this repository currently builds 1.4.1.
-
-| Version | Update access | Keyboard-light protection |
-| --- | --- | --- |
-| 1.4.1 · GitHub preview | Requires access to this private repository through GitHub CLI or a saved token | Optional ambient-light filter, off by default |
-| 1.4.4 · Unreleased development build | Uses public URLs without credentials; online updates are unavailable while the repository is private | Enabled by default for new settings, with a 150 lux app threshold; also covers running waves, tests, previews, and approval lights |
-
-The 150 lux threshold is a CodexWave default, not a documented Apple threshold. Existing ambient-light preferences are preserved. Preview update signatures use Ed25519; they do not mean the app is Apple-notarized. See the [changelog](CHANGELOG.md) for the unpublished changes.
+- **See what’s running.** Follow sessions by tool, project, elapsed time, and status. Sessions inside supported hosts include the host name.
+- **Catch requests.** See pending approvals and input requests, with optional reminders. Use **Show App** to bring an identified source app to the front.
+- **Choose how you’re notified.** Set light, haptics, sound, and notification preferences by integration and event.
 
 ## Install
 
-This private repository requires access. The clone command below currently retrieves 1.4.1; the remaining feature descriptions in this working copy refer to the unreleased 1.4.4 source.
+Get packaged builds from [AgentWave on GitHub Releases](https://github.com/cankulekci/AgentWave/releases).
 
 Build from source with **macOS 14 or later**, **Swift 5.9 or later**, and **Xcode Command Line Tools**:
 
 ```sh
-git clone https://github.com/cankulekci/CodexWave.git
-cd CodexWave
+git clone https://github.com/cankulekci/AgentWave.git
+cd AgentWave
 ./build-app.sh --install
 open /Applications/CodexWave.app
 ```
@@ -52,43 +40,39 @@ The script builds for your Mac, signs the app locally, and installs it in Applic
 Open CodexWave from the menu bar and choose **Settings**.
 
 1. In **Signals**, choose a pattern and press **Test**.
-2. In **Agents**, choose which agents to watch. Install the Pi or Claude integration for interactive sessions, or the Codex hook for turn-completion signals.
-3. In **Profiles**, customize feedback by agent and event. In **Activity**, enable notifications, approval reminders, or completion grouping.
+2. In **Agents**, switch on the tools you use and press **Install** (or **Pair**) on each row. The row shows the events the integration can report and turns to **Live verified** after a real session has been observed.
+3. In **Profiles**, customize feedback by integration and event. In **Activity**, enable notifications, approval reminders, or completion grouping.
 
 Monitoring can be paused from the menu. Continuous keyboard animation is off by default. Ambient-light protection is on by default, with a 150 lux app threshold; this is not a documented Apple threshold.
 
-## Supported agents
+## Supported tools
 
-| Agent | Activity source | Setup |
-| --- | --- | --- |
-| Codex | `codex exec` and `codex review`; interactive turn completion through the optional hook | **Agents → Codex turn hook** for interactive completion |
-| Claude Code | `claude -p` and `claude ultrareview`; interactive turns, approvals, and API failures through hooks | **Agents → Claude activity integration** for interactive sessions |
-| Pi | Interactive turn start and completion through its extension | **Agents → Pi activity integration** |
-| OMP | `omp -p` and `omp commit` | Automatic |
-| Antigravity | `agy -p` | Automatic |
-| Grok | `grok -p` | Automatic |
-| Cursor Agent | `cursor-agent -p` | Automatic |
-| OpenCode | `opencode run` and `opencode2 run` | Automatic |
-| Terminal commands | Start and exit status from `codexwave run -- <command>` | **Activity → Install Command Helper** |
+Agents run work directly. Hosts run agents on your behalf; a host's switch governs every session inside it.
 
-An open, idle agent terminal does not count as running work. Process tracking reports **Ended** when a process exits; it cannot determine whether that run succeeded. Hooks and the command helper provide more specific results. See [Usage](docs/usage.md) for integration setup and status meanings.
+| Tool | Activity source | Reports | Setup |
+| --- | --- | --- | --- |
+| Claude Code | Hooks in `~/.claude/settings.json`; `claude -p` runs by process | start, result, approval, input, sub-agents | **Agents → Claude Code → Install**, then restart open sessions |
+| Codex | Hooks in `~/.codex/hooks.json`; `codex exec`/`review` by process | start, result, cancel, approval, sub-agents | **Install**, then run `/hooks` in Codex to trust the hook |
+| Pi | Extension `~/.pi/agent/extensions/codexwave.ts` | start, result, cancel | **Install**, then `/reload` in open Pi sessions |
+| OMP | Extension `~/.omp/agent/extensions/codexwave.ts`; `omp -p` by process | start, result, sub-agents | **Install**, then reload OMP |
+| Hermes | Plugin `~/.hermes/plugins/codexwave/` (CLI and gateway) | start, result, approval, sub-agents | **Install**, then restart Hermes |
+| Antigravity | Hooks in `~/.gemini/config/hooks.json`; `agy -p` by process | start, result | **Install** |
+| Grok Build Terminal | Hooks in `~/.grok/hooks/codexwave.json`; `grok -p` by process | start, result, approval, sub-agents; cancellation on versions that send `StopCancelled` | **Install**, then start a terminal task |
+| Grok Build Desktop | Hooks in `~/.cursor/hooks.json` | start, result, cancel | **Install**, then start a desktop task |
+| OpenCode | Plugin `~/.config/opencode/plugins/codexwave.ts` (V1 and V2); `opencode run` by process | start, result, approval, sub-agents | **Install**, then restart OpenCode |
+| T3 Code | Local orchestration API with pairing | start, result, approval | **Pair** with the code shown by T3 Code |
+| Orca | `orca worktree ps --json` while the Orca app runs | start, approval, cancel | Switch on; Orca must be running |
+| Superset | Local host API and native chat | start, result | **Connect** |
+| Paseo | Daemon plugin `paseo-plugin.json` + `index.server.ts` | start, result, approval, cancel | **Install**, then enable the plugin in Paseo |
+| Agent Orchestrator | Local REST and event stream | start, result, input | **Connect** |
 
-### Terminal commands
-
-After installing the command helper, make sure `~/.local/bin` is on your `PATH`:
-
-```sh
-codexwave run -- swift test
-codexwave run -- /bin/sh -c 'make build && make check'
-```
-
-Input, output, arguments, and exit status pass through to your terminal. Command text and output are not saved.
+An open, idle terminal or window does not count as running work. Process tracking reports **Ended** when a process exits; it cannot determine whether that run succeeded. Integrations provide the specific result. See [Usage](docs/usage.md) for status meanings and per-tool notes.
 
 ## Updates
 
 Choose **Check for Updates…** in the menu, or open **Settings → Updates**. CodexWave can check daily and lets you choose when to install and restart.
 
-Updates use public GitHub downloads and require no account or token. Feeds and archives are signed with Ed25519 and verified by [Sparkle](https://sparkle-project.org). Online checks become available when the repository is public. See [Updates](docs/updates.md) for publication and preview signing details.
+Updates use public GitHub downloads and require no account or token. [Sparkle](https://sparkle-project.org) verifies the Ed25519 signatures on the feed and archives. See [Updates](docs/updates.md) for publication and preview signing details.
 
 ## Hardware
 
@@ -98,7 +82,7 @@ Keyboard brightness uses Apple's private `CoreBrightness` framework. Support dep
 
 ## Privacy
 
-Activity monitoring runs locally, without analytics. GitHub is contacted for update checks and downloads; agent activity is not sent with those requests. CodexWave keeps preferences, active-session metadata, and the three most recent signal records. Prompts, assistant responses, full project paths, and command output are not stored.
+Activity monitoring runs locally, without analytics. GitHub is contacted for update checks and downloads; agent activity is not sent with those requests. CodexWave keeps preferences, active-session metadata, and the three most recent signal records. Conversation identifiers are stored as salted hashes. Prompts, assistant responses, tool input and output, and full project paths are not stored.
 
 Agent integrations are optional and removable from Settings. [Privacy](PRIVACY.md) describes the files they use and how to remove local data.
 

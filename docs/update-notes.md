@@ -1,11 +1,13 @@
-CodexWave 1.4.4 fixes hook ownership, bounds local event handling, and builds updates from a fresh verified source checkout. It also includes the keyboard-light protection and account-free updater from the preceding local builds.
+CodexWave 1.5.0 has 14 integrations for Claude Code, Codex, Pi, OMP, Hermes, Antigravity, Grok Build Desktop and Terminal, OpenCode, and the hosts T3 Code, Orca, Superset, Paseo, and Agent Orchestrator.
 
-- Apply ambient-light protection to running waves, tests, previews, and approval lights, and respect macOS keyboard-backlight suppression.
-- Stop active effects when the room brightens. Pause protected effects when sensor readings are unavailable.
-- Show current lux readings and explain when keyboard effects are paused.
-- Enable protection by default for new settings, with a 150 lux app threshold. Preserve existing preferences.
-- Remove GitHub sign-in and update access tokens. Keep signed-feed and archive verification.
+- Each conversation is tracked by the tool's own identifier, so several sessions inside one process or host stay separate. Approvals are tracked per request.
+- Approval and input rows can bring the source app to the front. Requests from sub-agents appear separately and can interrupt completion feedback.
+- New states: Waiting for input, Cancelled, Finishing, and Connection lost. Profiles can customize the new events.
+- Sessions inside a host appear as "Host · Agent · project" and follow the host's switch in Settings → Agents.
+- Claude Code and Codex turns that end normally are recorded as Completed. Ended now means a process exited without reporting a result.
+- Codex activity comes from hooks in ~/.codex/hooks.json; the notify setting is left to whichever tool owns it.
+- Integrations show "Live verified" only after a real session has reported through them.
+- Updates use public GitHub downloads without an account or token. If you have the 1.4.1 preview, install the new version from Releases once to switch update channels.
+- Keyboard effects return more smoothly to your previous brightness. If the app exits mid-effect, it restores your keyboard settings on the next launch.
 
-The 150 lux setting is a CodexWave default, not a documented Apple threshold. Account-free online updates are unavailable while the repository is private.
-
-Unreleased local development build. No 1.4.4 GitHub download is currently available. Preview update signing does not include Apple notarization.
+Removed: the terminal command helper (`codexwave run`) and its ~/.local/bin link. CodexWave removes its own link on first launch and leaves unrelated files alone.

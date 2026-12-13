@@ -14,6 +14,9 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
     @Published var currentBrightness: Float = 0.5
     @Published var backend: BacklightBackend = .unavailable
     @Published var isAvailable: Bool = false
+    /// An earlier CodexWave version left the keyboard's inactivity timeout at one
+    /// hour and its original value is unknown. The user must choose it again.
+    @Published var idleTimeoutNeedsRepair = false
 
     private let logger = Logger(subsystem: "com.codexwave.CodexWave", category: "Backlight")
     private let coreBrightness = CoreBrightnessBridge()
@@ -27,6 +30,17 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
     private var hardwareBackend: BacklightBackend = .unavailable
     private var simulatedBrightness: Float = 0.5
     private var animationStartingBrightness: Float?
+    private let journal: BacklightRecoveryJournal
+
+    init(recoveryDirectory: URL? = nil) {
+        journal = BacklightRecoveryJournal(directory: recoveryDirectory ?? Self.defaultRecoveryDirectory)
+    }
+
+    static var defaultRecoveryDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("CodexWave", isDirectory: true)
+    }
 
     private func onHardwareQueue<T>(_ work: () -> T) -> T {
         if DispatchQueue.getSpecific(key: Self.hardwareQueueKey) != nil {
@@ -60,12 +74,14 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
 
             let finalBackend = resolved
             self.hardwareBackend = finalBackend
+            let needsRepair = finalBackend == .coreBrightness ? self.recoverFromInterruptedEffect() : false
             let brightness = self.readBrightness(for: finalBackend)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.backend = finalBackend
                 self.isAvailable = (finalBackend != .unavailable)
                 self.currentBrightness = brightness
+                self.idleTimeoutNeedsRepair = needsRepair
             }
         }
 
@@ -73,6 +89,48 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: nil) { [weak self] _ in
             self?.endAnimation()
+        }
+        installTerminationSignalHandlers()
+    }
+
+    /// Restores settings saved before an effect that never finished (crash,
+    /// `kill`, power loss). Returns true when the inactivity timeout is still at
+    /// an earlier version's override and no record says what it was.
+    private func recoverFromInterruptedEffect() -> Bool {
+        if let record = journal.read() {
+            coreBrightness.restoreAutoBrightness(record.autoBrightness, idleDimTime: record.idleDimTime,
+                                                 brightness: record.brightness)
+            journal.clear()
+            logger.log("Restored keyboard backlight settings left by an interrupted effect")
+            return false
+        }
+        return coreBrightness.idleDimTime() == BacklightRecoveryJournal.legacyOverrideIdleDimTime
+    }
+
+    /// Called when the Signals pane appears: the user may have chosen a timeout in System Settings.
+    func refreshIdleTimeoutRepair() {
+        hardwareQueue.async { [weak self] in
+            guard let self, self.hardwareBackend == .coreBrightness, self.animationStartingBrightness == nil else { return }
+            let needsRepair = self.journal.read() == nil
+                && self.coreBrightness.idleDimTime() == BacklightRecoveryJournal.legacyOverrideIdleDimTime
+            DispatchQueue.main.async { self.idleTimeoutNeedsRepair = needsRepair }
+        }
+    }
+
+    /// `pkill` and logout send SIGTERM, which skips `willTerminate`. Hand the
+    /// light back before exiting so the keyboard never stays under manual control.
+    private var signalSources: [DispatchSourceSignal] = []
+    private func installTerminationSignalHandlers() {
+        guard signalSources.isEmpty else { return }
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                self?.endAnimation()
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
         }
     }
 
@@ -115,9 +173,8 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
                 break
             }
         }
-        DispatchQueue.main.async { [weak self] in
-            self?.currentBrightness = clamped
-        }
+        // Frames arrive at 60 Hz from a background task; publishing each one
+        // would only churn the main thread. Restores still publish below.
     }
 
     /// Takes manual control of the backlight and returns the brightness from
@@ -128,6 +185,12 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
         onHardwareQueue {
             if animationStartingBrightness == nil {
                 animationStartingBrightness = readBrightness(for: hardwareBackend)
+            }
+            if hardwareBackend == .coreBrightness {
+                // Saved before any change, so a kill mid-effect can be undone on next launch.
+                journal.recordIfAbsent(BacklightRecoveryRecord(
+                    autoBrightness: coreBrightness.autoBrightnessEnabled(), idleDimTime: coreBrightness.idleDimTime(),
+                    brightness: animationStartingBrightness ?? 0, savedAt: Date()))
             }
             self.coreBrightness.beginManualControl()
             self.coreBrightness.unsuppressBacklight()
@@ -155,6 +218,7 @@ final class KeyboardBacklightController: ObservableObject, @unchecked Sendable {
             }
             animationStartingBrightness = nil
             self.coreBrightness.endManualControl()
+            journal.clear()
             return original
         }
         if let restoredBrightness {

@@ -2,6 +2,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,14 @@ publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
 
 class PublicationTests(unittest.TestCase):
+    def test_bundle_requires_signed_updates_from_public_feed(self):
+        manifest = publisher.ROOT / "Resources/Info.plist"
+        with manifest.open("rb") as stream:
+            info = plistlib.load(stream)
+        self.assertEqual(info["SUFeedURL"], publisher.FEED_URL)
+        self.assertTrue(info["SURequireSignedFeed"])
+        self.assertTrue(info["SUVerifyUpdateBeforeExtraction"])
+
     def test_publishing_builds_verified_commit_without_stale_products_or_tokens(self):
         with tempfile.TemporaryDirectory(prefix="codexwave-publisher-test-") as temporary:
             repo = Path(temporary)
@@ -73,7 +82,7 @@ class PublicationTests(unittest.TestCase):
         tree = ET.fromstring(feed)
         self.assertEqual(len(list(tree.iter("enclosure"))), 1)
         enclosure = tree.find("./channel/item/enclosure")
-        self.assertEqual(enclosure.attrib["url"], "https://github.com/cankulekci/CodexWave/releases/download/preview-v1.4.0-b14/CodexWave-1.4.0-14-universal.zip")
+        self.assertEqual(enclosure.attrib["url"], "https://github.com/cankulekci/AgentWave/releases/download/preview-v1.4.0-b14/CodexWave-1.4.0-14-universal.zip")
         self.assertIn("&lt;img", tree.findtext("./channel/item/description"))
         self.assertNotIn("<img", tree.findtext("./channel/item/description"))
         self.assertEqual(tree.findtext(f"./channel/item/{{{publisher.SPARKLE}}}version"), "14")

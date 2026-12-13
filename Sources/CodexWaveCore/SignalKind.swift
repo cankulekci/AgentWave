@@ -7,6 +7,8 @@ public enum SignalKind: String, Codable, CaseIterable, Sendable {
     case approval
     case skipped
     case running
+    case cancelled
+    case input
 
     public var title: String {
         switch self {
@@ -16,15 +18,23 @@ public enum SignalKind: String, Codable, CaseIterable, Sendable {
         case .approval: return "Needs approval"
         case .skipped: return "Skipped"
         case .running: return "Running"
+        case .cancelled: return "Cancelled"
+        case .input: return "Needs input"
         }
     }
+
+    /// Approval and input requests interrupt the queue and never group.
+    public var isAttention: Bool { self == .approval || self == .input }
+
+    /// Kinds that own a signal profile. `ended` reuses the completion profile.
+    public static var profiled: [SignalKind] { [.success, .failure, .cancelled, .approval, .input] }
 
     /// Haptic tick spacing. Completion uses quick ticks; approval uses slower taps.
     public var hapticInterval: TimeInterval {
         switch self {
         case .success, .ended: return 0.07
-        case .failure: return 0.12
-        case .approval: return 0.22
+        case .failure, .cancelled: return 0.12
+        case .approval, .input: return 0.22
         case .skipped, .running: return 0.07
         }
     }
@@ -33,7 +43,9 @@ public enum SignalKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .success, .ended: return 1.0
         case .failure: return 0.55
+        case .cancelled: return 0.4
         case .approval: return 0.8
+        case .input: return 0.5
         case .skipped, .running: return 0
         }
     }
@@ -42,6 +54,7 @@ public enum SignalKind: String, Codable, CaseIterable, Sendable {
 public enum SignalSource: String, Codable, Sendable {
     case process
     case notify
+    case host
     case test
 }
 
@@ -52,6 +65,8 @@ public struct CompletionRecord: Identifiable, Codable, Equatable, Sendable {
     public var source: SignalSource
     public var detail: String
     public var deliveryNote: String?
+    public var integration: String?
+    public var hostIntegration: String?
 
     public init(
         id: UUID = UUID(),
@@ -59,7 +74,9 @@ public struct CompletionRecord: Identifiable, Codable, Equatable, Sendable {
         kind: SignalKind,
         source: SignalSource,
         detail: String,
-        deliveryNote: String? = nil
+        deliveryNote: String? = nil,
+        integration: String? = nil,
+        hostIntegration: String? = nil
     ) {
         self.id = id
         self.date = date
@@ -67,12 +84,16 @@ public struct CompletionRecord: Identifiable, Codable, Equatable, Sendable {
         self.source = source
         self.detail = detail
         self.deliveryNote = deliveryNote
+        self.integration = integration
+        self.hostIntegration = hostIntegration
     }
 }
 
 public enum CompletionHistory {
     public static let limit = 3
-    public static let persistenceSchemaVersion = 1
+    public static let persistenceSchemaVersion = 2
+    /// Schema versions whose labels were already metadata-only.
+    public static let safeLabelSchemaVersions: Set<Int> = [1, 2]
 
     public static func appending(_ record: CompletionRecord, to existing: [CompletionRecord]) -> [CompletionRecord] {
         Array(([record] + existing).prefix(limit))
@@ -85,33 +106,30 @@ public enum CompletionHistory {
         _ record: CompletionRecord,
         schemaVersion: Int?
     ) -> CompletionRecord {
-        guard record.source == .notify else { return record }
+        guard record.source == .notify || record.source == .host else { return record }
 
         let detail = record.detail
         let containsControlCharacter = detail.unicodeScalars.contains {
             CharacterSet.controlCharacters.contains($0)
         }
-        let isCurrentSafeLabel = schemaVersion == persistenceSchemaVersion
+        let isCurrentSafeLabel = schemaVersion.map(safeLabelSchemaVersions.contains) == true
             && detail.count <= 100
             && !containsControlCharacter
-            && WatchedAgent.allCases.contains { agent in
-                detail == "\(agent.displayName) notification"
-                    || detail.hasPrefix("\(agent.displayName) · ")
-            }
+            && isMetadataLabel(detail)
         guard !isCurrentSafeLabel else { return record }
 
         var sanitized = record
         sanitized.detail = "Agent notification"
         return sanitized
     }
-}
 
-public enum CompletionDebounce {
-    public static let window: TimeInterval = 2.5
-
-    /// Ignore process exit when the same REPL has already reported turn completion.
-    public static func shouldIgnoreProcessExit(lastNotify: Date?, now: Date = Date()) -> Bool {
-        guard let lastNotify else { return false }
-        return now.timeIntervalSince(lastNotify) < window
+    /// "Agent notification", "Agent · project", or "Host · Engine · project".
+    static func isMetadataLabel(_ detail: String) -> Bool {
+        let names = IntegrationID.allCases.map(\.displayName)
+        if names.contains(where: { detail == "\($0) notification" }) { return true }
+        let parts = detail.components(separatedBy: " · ")
+        guard parts.count >= 2, names.contains(parts[0]) else { return false }
+        if parts.count == 2 { return true }
+        return parts.count == 3 && names.contains(parts[1])
     }
 }

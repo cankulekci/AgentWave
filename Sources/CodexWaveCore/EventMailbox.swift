@@ -80,9 +80,7 @@ public enum EventMailbox {
                 let date = event.occurredAt ?? modified
                 if Date().timeIntervalSince(date) > 300 { try removeIfPresent(url) }
                 else { retained.append((url, date)) }
-            } else if let pid = event.processID, let birth = event.processStartIdentifier,
-                      ProcessIdentity.startIdentifier(processID: pid) == birth,
-                      event.kind == .running || event.kind == .approval {
+            } else if MarkerStore.isLive(event), !MarkerStore.isLegacyFileName(url.lastPathComponent) {
                 activeCount += 1
             } else { try removeIfPresent(url) }
         }

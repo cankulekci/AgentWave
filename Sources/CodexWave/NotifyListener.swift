@@ -17,6 +17,7 @@ final class NotifyListener {
         ) { _ in
             Task { @MainActor [weak self] in self?.scheduleDrain(handler: handler) }
         }
+        SignalEmitter.migrateLegacyMarkers(directory: directory)
         drainPendingEvents(handler: handler)
         restoreActiveEvents(handler: handler)
         // The notification is a wake-up hint; the private mailbox is authoritative.
@@ -47,8 +48,7 @@ final class NotifyListener {
     func drainPendingEvents(handler: @escaping @MainActor @Sendable (CodexNotifyEvent) -> Void) {
         guard let urls = try? EventMailbox.files(in: directory) else { return }
         var events: [(URL, CodexNotifyEvent)] = []
-        for url in urls where CodexNotifyHook.payloadURL(for: url.lastPathComponent) != nil
-            || url.lastPathComponent == CodexNotifyHook.legacyPayloadFileName {
+        for url in urls where EventMailbox.isEvent(url.lastPathComponent) {
             guard let data = try? EventMailbox.read(url),
                   let json = String(data: data, encoding: .utf8), let event = CodexNotifyEvent.parse(json: json) else {
                 try? FileManager.default.removeItem(at: url)
@@ -64,18 +64,18 @@ final class NotifyListener {
         }
     }
 
+    /// Re-delivers live markers so running rows and pending approvals survive a relaunch.
     func restoreActiveEvents(handler: @escaping @MainActor @Sendable (CodexNotifyEvent) -> Void) {
         guard let urls = try? EventMailbox.files(in: directory) else { return }
         for url in urls where CodexNotifyHook.isActiveStateFileName(url.lastPathComponent) {
-            guard let json = try? EventMailbox.readText(url), let event = CodexNotifyEvent.parse(json: json),
-                  event.isLifecycleSignal, event.kind == .running || event.kind == .approval,
-                  let pid = event.processID,
-                  CodexNotifyHook.activeStateURL(agent: event.agent, processID: pid)?.lastPathComponent == url.lastPathComponent,
-                  let birth = event.processStartIdentifier,
-                  ProcessIdentity.startIdentifier(processID: pid) == birth else {
+            guard !MarkerStore.isLegacyFileName(url.lastPathComponent),
+                  var event = MarkerStore.read(url), event.isLifecycleSignal, MarkerStore.isLive(event),
+                  let key = event.sessionKey, MarkerStore.fileName(for: key) == url.lastPathComponent else {
                 try? FileManager.default.removeItem(at: url)
                 continue
             }
+            // Running rows reappear quietly; waiting approvals still deserve a signal.
+            event.replayed = event.state != .waitingApproval
             handler(event)
         }
     }

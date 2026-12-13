@@ -28,7 +28,6 @@ jobs:
       - name: Test
         run: |
           swift test --jobs 2
-          python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
           python3 scripts/test-update-publishing.py
       - name: Sign and publish preview
         env:

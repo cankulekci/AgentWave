@@ -50,6 +50,7 @@ struct CompletionRow: View {
         switch record.source {
         case .process: return "Run"
         case .notify: return "Hook"
+        case .host: return "Host"
         case .test: return "Test"
         }
     }

@@ -23,6 +23,19 @@ public extension ProcessIdentity {
         return result
     }
 
+    /// `e_tdev` is NODEV (all bits set) when the process has no controlling
+    /// terminal, which is what `ps` shows as `??` in its TT column. Nil means
+    /// the process could not be read.
+    static func hasControllingTerminal(processID: Int32) -> Bool? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let count = withUnsafeMutablePointer(to: &info) {
+            proc_pidinfo(processID, PROC_PIDTBSDINFO, 0, $0, size)
+        }
+        guard count == size else { return nil }
+        return info.e_tdev != UInt32.max
+    }
+
     static func executablePath(processID: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let count = proc_pidpath(processID, &buffer, UInt32(buffer.count))
@@ -52,6 +65,41 @@ public extension ProcessIdentity {
                 CodexNotifyEvent.sanitizedProjectName(String(cString: $0))
             }
         }
+    }
+
+    /// The daemon host (Paseo, Agent Orchestrator) that owns a process, by executable name.
+    static func hostDaemon(processID: Int32) -> IntegrationID? {
+        for pid in [processID] + ancestors(processID: processID) {
+            guard let path = executablePath(processID: pid) else { continue }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if let host = IntegrationID.hostIntegration(forDaemonExecutable: name) { return host }
+        }
+        return nil
+    }
+
+    /// The nearest ancestor that is the given agent's own process. Hook
+    /// commands run as children of the agent (often through a shell), so this
+    /// anchors the event to the agent's liveness. Returns nil when no ancestor
+    /// belongs to that agent.
+    static func agentAncestor(for integration: IntegrationID, processID: Int32) -> Int32? {
+        if integration == .claude { return claudeAncestor(processID: processID) }
+        let names = integration.watchedAgent?.executableNames ?? []
+        let hints = integration.watchedAgent?.packageHints ?? []
+        let appNames: [String]
+        switch integration {
+        case .cursor: appNames = ["Cursor", "Cursor Helper", "cursor-agent", "cursor"]
+        case .antigravity: appNames = ["Antigravity", "antigravity", "agy"]
+        default: appNames = []
+        }
+        for pid in ancestors(processID: processID) {
+            guard let path = executablePath(processID: pid) else { continue }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if names.contains(name) || appNames.contains(name) { return pid }
+            if integration == .cursor, path.contains("/Grok Build.app/Contents/MacOS/") { return pid }
+            if ["node", "bun"].contains(name), !hints.isEmpty,
+               arguments(processID: pid).contains(where: { argument in hints.contains { argument.contains($0) } }) { return pid }
+        }
+        return nil
     }
 
     static func claudeAncestor(processID: Int32) -> Int32? {

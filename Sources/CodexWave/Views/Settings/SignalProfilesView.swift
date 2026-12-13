@@ -3,27 +3,34 @@ import CodexWaveCore
 
 struct SignalProfilesView: View {
     @ObservedObject var state: AppState
-    @Binding var agent: WatchedAgent
+    @Binding var agent: IntegrationID
     @Binding var kind: SignalKind
 
-    private var custom: Bool { state.profiles[SignalProfile.key(agent: agent, kind: kind)] != nil }
+    private var custom: Bool { state.profiles[SignalProfile.key(integration: agent, kind: kind)] != nil }
     private var profile: SignalProfile { state.resolvedProfile(agent: agent, kind: kind) }
 
     var body: some View {
         Form {
             Section("Choose a signal") {
-                Picker("Agent", selection: $agent) {
-                    ForEach(WatchedAgent.allCases) { Text($0.displayName).tag($0) }
+                Picker("Integration", selection: $agent) {
+                    Section("Agents") {
+                        ForEach(IntegrationID.agents) { Text($0.displayName).tag($0) }
+                    }
+                    Section("Hosts") {
+                        ForEach(IntegrationID.hosts) { Text($0.displayName).tag($0) }
+                    }
                 }
                 Picker("Event", selection: $kind) {
                     Text("Completion / process ended").tag(SignalKind.success)
                     Text("Failure").tag(SignalKind.failure)
+                    Text("Cancelled").tag(SignalKind.cancelled)
                     Text("Needs approval").tag(SignalKind.approval)
+                    Text("Waiting for input").tag(SignalKind.input)
                 }
                 Toggle("Use a custom profile", isOn: Binding(get: { custom }, set: { enabled in
                     state.saveProfile(enabled ? profile : nil, agent: agent, kind: kind)
                 }))
-                Text("Agents only report the events their integration supports. Process exit alone does not establish success or failure.")
+                Text(capabilityNote)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Feedback") {
@@ -57,6 +64,11 @@ struct SignalProfilesView: View {
             }
         }
         .settingsFormAppearance()
+    }
+
+    private var capabilityNote: String {
+        let supported = agent.capabilities.labels.joined(separator: ", ")
+        return "\(agent.displayName) reports: \(supported). Events outside this list never signal; process exit alone does not establish success or failure."
     }
 
     private func save(_ profile: SignalProfile) { state.saveProfile(profile, agent: agent, kind: kind) }

@@ -243,6 +243,41 @@
     self.suspendedIdleDimming = NO;
 }
 
+- (BOOL)autoBrightnessEnabled {
+    if (![self usingKeyboardClient]
+        || ![self.keyboardClient respondsToSelector:@selector(isAutoBrightnessEnabledForKeyboard:)]) {
+        return NO;
+    }
+    return [self.keyboardClient isAutoBrightnessEnabledForKeyboard:[self firstKeyboardID]];
+}
+
+- (double)idleDimTime {
+    if (![self usingKeyboardClient]
+        || ![self.keyboardClient respondsToSelector:@selector(idleDimTimeForKeyboard:)]) {
+        return -1;
+    }
+    return [self.keyboardClient idleDimTimeForKeyboard:[self firstKeyboardID]];
+}
+
+- (void)restoreAutoBrightness:(BOOL)enabled idleDimTime:(double)idleDimTime brightness:(float)brightness {
+    if (![self usingKeyboardClient]) {
+        return;
+    }
+    unsigned long long kb = [self firstKeyboardID];
+    if (idleDimTime >= 0 && [self.keyboardClient respondsToSelector:@selector(setIdleDimTime:forKeyboard:)]) {
+        [self.keyboardClient setIdleDimTime:idleDimTime forKeyboard:kb];
+    }
+    if ([self.keyboardClient respondsToSelector:@selector(suspendIdleDimming:forKeyboard:)]) {
+        [self.keyboardClient suspendIdleDimming:NO forKeyboard:kb];
+    }
+    if (!enabled) {
+        [self keyboardClientSetBrightness:fmaxf(0.0f, fminf(1.0f, brightness))];
+    }
+    if ([self.keyboardClient respondsToSelector:@selector(enableAutoBrightness:forKeyboard:)]) {
+        [self.keyboardClient enableAutoBrightness:enabled forKeyboard:kb];
+    }
+}
+
 - (float)getBrightness {
     if ([self usingKeyboardClient]) {
         return [self keyboardClientBrightness];

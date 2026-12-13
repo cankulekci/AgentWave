@@ -7,10 +7,14 @@ struct FeedbackRequest {
     var source: SignalSource
     var subject: String
     var detail: String
-    var agent: WatchedAgent?
+    var integration: IntegrationID?
     var ownerBundleID: String?
     var profile: SignalProfile
     var record = true
+
+    fileprivate var canGroupWithCompletions: Bool {
+        source != .test && (kind == .success || kind == .ended)
+    }
 }
 
 @MainActor
@@ -24,7 +28,7 @@ final class FeedbackCoordinator {
     var ambientEnabled = true
     var ambientThreshold: Float = SmartLightPolicy.defaultThreshold
     var isFocused: () -> Bool = { false }
-    var isAgentEnabled: (WatchedAgent) -> Bool = { _ in true }
+    var isIntegrationEnabled: (IntegrationID) -> Bool = { _ in true }
     var onRecord: ((CompletionRecord) -> Void)?
     var onStatus: ((SignalKind, String, String, Float) -> Void)?
     var onIdle: (() -> Void)?
@@ -32,21 +36,24 @@ final class FeedbackCoordinator {
     private(set) var pending: [FeedbackRequest] = []
     private(set) var droppedSignals = 0
     private var task: Task<Void, Never>?
+    private var groupingDelay: Task<Void, Never>?
 
     var isBusy: Bool { task != nil }
 
     func submit(_ request: FeedbackRequest) {
         if pending.count >= Self.maximumPending {
             droppedSignals += 1
-            if let index = pending.firstIndex(where: { $0.kind != .approval }) {
+            if let index = pending.firstIndex(where: { !$0.kind.isAttention }) {
                 pending.remove(at: index)
-            } else if request.kind == .approval {
+            } else if request.kind.isAttention {
                 pending.removeLast()
             } else { return }
         }
-        if request.kind == .approval {
+        if request.kind.isAttention {
             pending.insert(request, at: 0)
-            animator.cancel()
+            groupingDelay?.cancel()
+            // Keep the light where it is; the attention signal continues from this level.
+            animator.interrupt()
         } else { pending.append(request) }
         guard task == nil else { return }
         task = Task { [weak self] in await self?.drain() }
@@ -55,32 +62,45 @@ final class FeedbackCoordinator {
     func clear() {
         task?.cancel()
         task = nil
+        groupingDelay?.cancel()
+        groupingDelay = nil
         pending = []
         droppedSignals = 0
         animator.cancel()
         TrackpadHaptics.shared.stop()
     }
 
-    func remove(agent: WatchedAgent) {
-        pending.removeAll { $0.agent == agent }
+    func remove(integration: IntegrationID) {
+        pending.removeAll { $0.integration == integration }
     }
 
     private func drain() async {
-        // A bounded window groups completion bursts without delaying approval requests for a full animation.
-        try? await Task.sleep(nanoseconds: 650_000_000)
+        if groupCompletions, pending.first?.canGroupWithCompletions == true, !Task.isCancelled {
+            // An urgent request wakes the drain without waiting for the grouping window.
+            let delay = Task { _ = try? await Task.sleep(for: .milliseconds(650)) }
+            groupingDelay = delay
+            await delay.value
+            guard !Task.isCancelled else { return }
+            groupingDelay = nil
+        }
         while !pending.isEmpty, !Task.isCancelled {
             let first = pending.removeFirst()
             var batch = [first]
-            if groupCompletions, first.source != .test, [.success, .ended].contains(first.kind) {
-                while let next = pending.first, next.source != .test, [.success, .ended].contains(next.kind),
+            if groupCompletions, first.canGroupWithCompletions {
+                while let next = pending.first, next.canGroupWithCompletions,
                       next.profile == first.profile, next.ownerBundleID == first.ownerBundleID {
                     batch.append(pending.removeFirst())
                 }
             }
             await deliver(batch)
             if Task.isCancelled { return }
-            while animator.isAnimating && !animator.isLooping && !Task.isCancelled {
+            while animator.isAnimating && !animator.isLooping && !Task.isCancelled,
+                  first.kind.isAttention || pending.first?.kind.isAttention != true {
                 try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            // An urgent request can arrive while a delivery awaits the sensor or notifications.
+            if !Task.isCancelled, !first.kind.isAttention, animator.isAnimating, pending.first?.kind.isAttention == true {
+                animator.interrupt()
             }
         }
         guard !Task.isCancelled else { return }
@@ -90,9 +110,9 @@ final class FeedbackCoordinator {
 
     private func deliver(_ batch: [FeedbackRequest]) async {
         guard let request = batch.first else { return }
-        guard request.source == .test || request.agent.map(isAgentEnabled) != false else { return }
+        guard request.source == .test || request.integration.map(isIntegrationEnabled) != false else { return }
         let reading = await backlight.getAmbientLightLux()
-        guard !Task.isCancelled, request.source == .test || request.agent.map(isAgentEnabled) != false else { return }
+        guard !Task.isCancelled, request.source == .test || request.integration.map(isIntegrationEnabled) != false else { return }
         let focused = isFocused()
         let foreground = silenceForegroundSound && request.ownerBundleID != nil
             && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == request.ownerBundleID
@@ -115,7 +135,8 @@ final class FeedbackCoordinator {
         let note = reasons.isEmpty ? "Signal sent with the selected profile." : reasons.joined(separator: " ")
         onStatus?(request.kind, title, note, reading)
         for item in batch where item.record && item.source != .test {
-            onRecord?(CompletionRecord(kind: item.kind, source: item.source, detail: item.detail, deliveryNote: note))
+            onRecord?(CompletionRecord(kind: item.kind, source: item.source, detail: item.detail, deliveryNote: note,
+                                       integration: item.integration?.rawValue))
         }
         let duration = decision.haptic ? min(10, max(0, request.profile.hapticDuration)) : 0
         if decision.light {
@@ -129,7 +150,7 @@ final class FeedbackCoordinator {
         if decision.sound { CompletionSound.play() }
         if !decision.light, duration > 0 {
             let until = Date().addingTimeInterval(duration)
-            while Date() < until && !Task.isCancelled && pending.first?.kind != .approval {
+            while Date() < until && !Task.isCancelled && pending.first?.kind.isAttention != true {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             TrackpadHaptics.shared.stop()

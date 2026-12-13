@@ -25,10 +25,13 @@ The run script stops any running CodexWave instance before launching the develop
 | Path | Contents |
 | --- | --- |
 | `Sources/CodexWave` | Menu bar, Settings, app state, and feedback services |
-| `Sources/CodexWaveCore` | Agent matching, session tracking, integrations, and signal policies |
+| `Sources/CodexWaveCore` | Agent matching, session identity and tracking, hook translators, managed configuration files, and signal policies |
+| `Sources/CodexWaveAdapters` | Local host clients (T3 Code, Orca, Superset, Paseo, Agent Orchestrator), connection supervision, and Keychain storage |
 | `Sources/CodexWaveBridge` | Objective-C access to process metadata and keyboard brightness |
-| `Sources/CodexWaveHook` | Event helper and terminal command wrapper |
-| `Tests/CodexWaveCoreTests` | Unit tests |
+| `Sources/CodexWaveHook` | Event helper that receives agent lifecycle events |
+| `Tests/CodexWaveCoreTests` | Core unit tests |
+| `Tests/CodexWaveAdaptersTests` | Host adapter tests against loopback fake servers |
+| `Tests/CodexWaveTestSupport` | Shared fixtures: loopback test server, fake command runner, in-memory secret store |
 | `Resources` | App icon, bundle metadata, and entitlements |
 
 ## Checks
@@ -39,18 +42,20 @@ For code changes, run:
 bash -n build-app.sh script/build_and_run.sh
 plutil -lint Resources/Info.plist Resources/CodexWave.entitlements
 swift test --jobs 2
-python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
+python3 scripts/verify-hook-helper.py .build/debug/codexwave-hook
 python3 scripts/test-update-publishing.py
 ./build-app.sh
 ```
 
-The build script checks the app and helper signatures. CI also launches native builds on macOS 14 and 15 with Apple silicon, and macOS 15 with Intel. Packaging changes should pass `./build-app.sh --dmg`; see [Releasing](docs/releasing.md).
+The build script checks the app and helper signatures. CI launches native builds on macOS 15 and 26 with Apple silicon, and macOS 15 with Intel. Run `./build-app.sh --dmg` for packaging changes. See [Releasing](docs/releasing.md).
 
 For documentation changes, check the links, commands, and any feature claims against the current source.
 
 ### Integration and hardware checks
 
-After installing the app, `python3 scripts/verify-live-app.py` checks command results, completion grouping, Claude event handling, and session restoration. It restarts the installed app and adds fixture records to its three-entry history. Monitoring and the Command and Claude agents must be enabled.
+After installing the app, `python3 scripts/verify-live-app.py` checks Claude event handling, approval delivery, and session restoration through the installed helper. It restarts the installed app and adds fixture records to its three-entry history. Monitoring and the Claude Code integration must be enabled.
+
+Live verification with real tools is recorded in `docs/integrations/compatibility.md`. An integration counts as live-verified only when a real session was observed; synthetic fixtures never qualify.
 
 That script uses a local Claude event fixture. Test with a real agent session before claiming an integration works with a particular agent version. For keyboard, haptic, or notification changes, describe what you observed and include your Mac model and macOS version.
 

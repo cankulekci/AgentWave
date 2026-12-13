@@ -28,16 +28,6 @@ struct ActivitySettingsView: View {
                 LabeledContent("Keyboard", value: state.backlight.isAvailable ? "Available" : "Unavailable")
                 LabeledContent("Ambient reading", value: state.hasAmbientReading ? "\(Int(state.currentLux)) (approximate)" : "Unavailable")
             }
-            Section("Terminal commands") {
-                Text("Run tests, builds, or scripts through the command helper. Input, output, arguments, and exit status are preserved.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("codexwave run -- swift test")
-                    .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                Button("Install Command Helper") { state.installCommandHelper() }
-                if !state.cliMessage.isEmpty {
-                    Text(state.cliMessage).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            }
         }
         .settingsFormAppearance()
     }

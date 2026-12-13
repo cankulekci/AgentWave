@@ -13,7 +13,7 @@ final class ActivityFeaturesTests: XCTestCase {
     @MainActor
     func testFinishingOneOfTwoSameAgentSessionsReportsOnlyThatSession() {
         let tracker = ActivityTracker()
-        var ended: [Int32] = []
+        var ended: [Int32?] = []
         tracker.onOutcome = { session, kind in
             XCTAssertEqual(kind, .ended)
             ended.append(session.processID)
@@ -77,7 +77,7 @@ final class ActivityFeaturesTests: XCTestCase {
         tracker.receive(settled)
         tracker.receive(settled)
         XCTAssertTrue(tracker.sessions.isEmpty)
-        XCTAssertEqual(outcomes, [.approval, .ended])
+        XCTAssertEqual(outcomes, [.approval, .success])
     }
 
     @MainActor
@@ -125,7 +125,7 @@ final class ActivityFeaturesTests: XCTestCase {
         tracker.apply([process])
         tracker.apply([])
         XCTAssertTrue(tracker.sessions.isEmpty)
-        XCTAssertEqual(outcomes, [.ended])
+        XCTAssertEqual(outcomes, [.success])
     }
 
     func testBrightRoomSkipsLightForCompletionsAndApprovalsButPreservesOtherChannels() {

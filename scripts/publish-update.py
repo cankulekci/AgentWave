@@ -18,11 +18,11 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = "cankulekci/CodexWave"
+REPOSITORY = "cankulekci/AgentWave"
 ACCOUNT = "com.codexwave.CodexWave.updates"
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 FEED_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/updates/appcast.xml"
-REQUIRED_CHECKS = {"macOS 14 · Apple Silicon", "macOS 15 · Apple Silicon", "macOS 15 · Intel"}
+REQUIRED_CHECKS = {"macOS 26 · Apple Silicon", "macOS 15 · Apple Silicon", "macOS 15 · Intel"}
 ET.register_namespace("sparkle", SPARKLE)
 
 
@@ -139,7 +139,8 @@ def publish_built_update(source, head, private_key, metadata, notes_file):
         raise RuntimeError("Use a three-part release version")
     build = build_number(info["CFBundleVersion"])
     for executable in ["CodexWave", "codexwave-hook"]:
-        run("lipo", str(bundle / "Contents/MacOS" / executable), "-verify_arch", "arm64", "x86_64")
+        for architecture in ("arm64", "x86_64"):
+            run("lipo", str(bundle / "Contents/MacOS" / executable), "-verify_arch", architecture)
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", str(bundle))
 
     spec = importlib.util.spec_from_file_location("fetch_sparkle", source / "scripts/fetch-sparkle-tools.py")

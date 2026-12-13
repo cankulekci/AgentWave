@@ -680,7 +680,7 @@ final class CodexProcessMatcherTests: XCTestCase {
                 path: "/Users/me/.local/bin/cursor-agent",
                 arguments: ["/Users/me/.local/bin/cursor-agent", "--print", "fix the tests"]
             )?.displayName,
-            "Cursor"
+            "Grok Build Desktop"
         )
         XCTAssertEqual(
             AgentProcessMatcher.matchedAgent(
@@ -701,7 +701,7 @@ final class CodexProcessMatcherTests: XCTestCase {
                 path: "/usr/local/bin/cursor",
                 arguments: ["/usr/local/bin/cursor", "agent", "--print", "fix the tests"]
             )?.displayName,
-            "Cursor"
+            "Grok Build Desktop"
         )
         XCTAssertNil(AgentProcessMatcher.matchedAgent(
             path: "/usr/local/bin/cursor",

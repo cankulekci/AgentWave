@@ -9,28 +9,14 @@ public enum WatchedAgent: String, CaseIterable, Codable, Identifiable, Sendable 
     case grok
     case cursor
     case opencode
-    case command
 
     public var id: String { rawValue }
 
-    public var displayName: String {
-        switch self {
-        case .codex: return "Codex"
-        case .pi: return "Pi"
-        case .omp: return "OMP"
-        case .claude: return "Claude"
-        case .antigravity: return "Antigravity"
-        case .grok: return "Grok"
-        case .cursor: return "Cursor"
-        case .opencode: return "OpenCode"
-        case .command: return "Command"
-        }
-    }
+    public var displayName: String { integration.displayName }
 
     public var settingsLabel: String {
         switch self {
         case .antigravity: return "Antigravity (agy)"
-        case .cursor: return "Cursor Agent"
         default: return displayName
         }
     }
@@ -38,7 +24,7 @@ public enum WatchedAgent: String, CaseIterable, Codable, Identifiable, Sendable 
     /// Pi reports exact activity through its lifecycle extension, so its
     /// long-lived TUI process must never participate in process matching.
     public var usesLifecycleSignals: Bool {
-        self == .pi || self == .claude || self == .command
+        self == .pi || self == .claude
     }
 
     public static var defaultEnabled: Set<WatchedAgent> {
@@ -55,7 +41,6 @@ public enum WatchedAgent: String, CaseIterable, Codable, Identifiable, Sendable 
         case .grok: return ["grok"]
         case .cursor: return ["cursor-agent"]
         case .opencode: return ["opencode", "opencode2"]
-        case .command: return []
         }
     }
 
@@ -69,7 +54,6 @@ public enum WatchedAgent: String, CaseIterable, Codable, Identifiable, Sendable 
         case .grok: return []
         case .cursor: return []
         case .opencode: return ["@opencode-ai/opencode", "opencode-ai"]
-        case .command: return []
         }
     }
 }
@@ -109,7 +93,7 @@ public enum AgentProcessMatcher {
         }
 
         if let agent = agent(forExecutable: basename),
-           agent != .pi && agent != .command,
+           agent != .pi,
            enabled.contains(agent) {
             let invocation = argumentsAfterLeadingLauncher(arguments, agent: agent)
             return isOneShotInvocation(agent: agent, arguments: invocation) ? agent : nil
@@ -132,7 +116,7 @@ public enum AgentProcessMatcher {
             wrapper: basename,
             arguments: arguments
         ),
-        agent != .pi && agent != .command,
+        agent != .pi,
         enabled.contains(agent),
         isOneShotInvocation(agent: agent, arguments: invocation) else {
             return nil
@@ -149,7 +133,7 @@ public enum AgentProcessMatcher {
         case .codex:
             guard let command = codexCommand(in: values) else { return false }
             return command == "exec" || command == "e" || command == "review"
-        case .pi, .command:
+        case .pi:
             return false
         case .omp:
             let command = ompCommand(in: values)

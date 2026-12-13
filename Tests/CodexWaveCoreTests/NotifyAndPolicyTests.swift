@@ -15,9 +15,10 @@ final class NotifyAndPolicyTests: XCTestCase {
     func testApprovalAndFailureTypes() {
         XCTAssertEqual(SignalKind.fromNotifyType("approval-requested"), .approval)
         XCTAssertEqual(SignalKind.fromNotifyType("agent-turn-failed"), .failure)
-        XCTAssertEqual(SignalKind.fromNotifyType("weird-error-thing"), .failure)
+        XCTAssertNil(SignalKind.fromNotifyType("weird-error-thing"), "unknown names are never classified by substring")
+        XCTAssertNil(SignalKind.fromNotifyType("something-complete"))
         XCTAssertEqual(SignalKind.fromNotifyType("codexwave-agent-start"), .running)
-        XCTAssertEqual(SignalKind.fromNotifyType("codexwave-agent-settled"), .ended)
+        XCTAssertEqual(SignalKind.fromNotifyType("codexwave-agent-settled"), .success)
         XCTAssertEqual(SignalKind.fromNotifyType("codexwave-session-shutdown"), .ended)
         XCTAssertNil(SignalKind.fromNotifyType("unknown"))
     }
@@ -95,13 +96,6 @@ final class NotifyAndPolicyTests: XCTestCase {
             ).detail,
             "Agent notification"
         )
-    }
-
-    func testDebounceIgnoresProcessExitAfterNotify() {
-        let notify = Date()
-        XCTAssertTrue(CompletionDebounce.shouldIgnoreProcessExit(lastNotify: notify, now: notify.addingTimeInterval(1)))
-        XCTAssertFalse(CompletionDebounce.shouldIgnoreProcessExit(lastNotify: notify, now: notify.addingTimeInterval(4)))
-        XCTAssertFalse(CompletionDebounce.shouldIgnoreProcessExit(lastNotify: nil, now: Date()))
     }
 
     func testFocusSilencesFeedbackOnlyWhenRespected() {

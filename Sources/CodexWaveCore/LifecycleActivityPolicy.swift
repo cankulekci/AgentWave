@@ -32,8 +32,20 @@ public enum LifecycleActivityPolicy {
         expectedProcessStartIdentifier: UInt64?,
         currentProcessStartIdentifier: UInt64?
     ) -> Bool {
-        agent.usesLifecycleSignals
-            && processID > 0
+        shouldRemainActive(integration: agent.integration, processID: processID, processAlive: processAlive,
+                           stateFileExists: stateFileExists, expectedProcessStartIdentifier: expectedProcessStartIdentifier,
+                           currentProcessStartIdentifier: currentProcessStartIdentifier)
+    }
+
+    public static func shouldRemainActive(
+        integration: IntegrationID,
+        processID: Int32,
+        processAlive: Bool,
+        stateFileExists: Bool,
+        expectedProcessStartIdentifier: UInt64?,
+        currentProcessStartIdentifier: UInt64?
+    ) -> Bool {
+        processID > 0
             && processAlive
             && stateFileExists
             && expectedProcessStartIdentifier != nil

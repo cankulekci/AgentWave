@@ -184,8 +184,12 @@ verify_signatures() {
 
 verify_universal_architectures() {
     local bundle="$1"
-    /usr/bin/lipo "$bundle/Contents/MacOS/CodexWave" -verify_arch arm64 x86_64
-    /usr/bin/lipo "$bundle/Contents/MacOS/codexwave-hook" -verify_arch arm64 x86_64
+    local architecture
+    # Check one architecture per invocation for compatibility with newer lipo versions.
+    for architecture in arm64 x86_64; do
+        /usr/bin/lipo "$bundle/Contents/MacOS/CodexWave" -verify_arch "$architecture"
+        /usr/bin/lipo "$bundle/Contents/MacOS/codexwave-hook" -verify_arch "$architecture"
+    done
 }
 
 verify_minimum_system_version() {

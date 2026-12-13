@@ -26,9 +26,19 @@ let package = Package(
             name: "CodexWaveCore",
             dependencies: []
         ),
+        .target(
+            name: "CodexWaveAdapters",
+            dependencies: ["CodexWaveCore"],
+            linkerSettings: [.linkedFramework("Network"), .linkedFramework("Security")]
+        ),
+        .target(
+            name: "CodexWaveTestSupport",
+            dependencies: ["CodexWaveCore", "CodexWaveAdapters"],
+            path: "Tests/CodexWaveTestSupport"
+        ),
         .executableTarget(
             name: "CodexWave",
-            dependencies: ["CodexWaveBridge", "CodexWaveCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["CodexWaveBridge", "CodexWaveCore", "CodexWaveAdapters", .product(name: "Sparkle", package: "Sparkle")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .executableTarget(
@@ -38,6 +48,10 @@ let package = Package(
         .testTarget(
             name: "CodexWaveCoreTests",
             dependencies: ["CodexWaveCore"]
+        ),
+        .testTarget(
+            name: "CodexWaveAdaptersTests",
+            dependencies: ["CodexWaveAdapters", "CodexWaveTestSupport"]
         ),
         .testTarget(
             name: "CodexWaveAppTests",

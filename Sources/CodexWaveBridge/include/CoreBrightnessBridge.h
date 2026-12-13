@@ -25,6 +25,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)beginManualControl;
 - (void)endManualControl;
 
+/// Current system settings, read before manual control so they can be restored
+/// even if the app is killed mid-effect. `idleDimTime` is -1 when unsupported.
+- (BOOL)autoBrightnessEnabled;
+- (double)idleDimTime;
+/// Writes previously saved settings back. Used for crash recovery on launch.
+- (void)restoreAutoBrightness:(BOOL)enabled idleDimTime:(double)idleDimTime brightness:(float)brightness;
+
 @end
 
 NS_ASSUME_NONNULL_END

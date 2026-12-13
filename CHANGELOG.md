@@ -1,6 +1,41 @@
 # Changelog
 
-As of 7 September 2026, the latest GitHub preview is 1.4.1 (build 15). The 1.4.2 through 1.4.8 entries describe local development changes that are not yet merged into `main` or available as GitHub downloads.
+See [GitHub Releases](https://github.com/cankulekci/AgentWave/releases) for published builds. The changes from internal builds 1.4.2 through 1.4.8 are included in 1.5.0.
+
+## 1.5.0 (build 23)
+
+### Added
+
+- Fourteen native integrations cover Claude Code, Codex, Pi, OMP, Hermes, Antigravity, Grok Build Desktop and Terminal, OpenCode, and the hosts T3 Code, Orca, Superset, Paseo, and Agent Orchestrator. Each row in **Settings → Agents** shows its install or connection status, the events it can report, and whether a real session has been observed ("Live verified").
+- Sessions are identified by the tool's own conversation identifier, so several conversations inside one process, host, or daemon are tracked separately. Approvals are tracked per request; resolving one leaves the others waiting.
+- New states and signals: **Waiting for input**, **Cancelled**, **Finishing** (a stop hook may continue the turn), and **Connection lost** for hosts. Profiles can customize the new Cancelled and Waiting-for-input events.
+- Host attribution: sessions that run inside a host app appear as "Host · Agent · project" and are governed by the host's switch.
+- The event helper accepts `event --source <integration>` with the hook payload on standard input; CodexWave's own plugins send metadata the same way, so working-directory paths no longer appear in process listings.
+- Mailbox schema 2: native identifiers are stored as salted hashes; unknown event names are rejected instead of guessed.
+- Every row in **Settings → Agents** shows the next step to finish setup and a **Setup steps** list. Steps that happen in another tool, such as trusting Codex hooks with `/hooks`, pairing T3 Code, enabling the Hermes plugin, or registering the Paseo plugin, are spelled out with a copyable command.
+- T3 Code pairing accepts the full pairing link from **Copy link** as well as the bare token.
+
+### Changed
+
+- Claude Code and Codex turns that end normally are recorded as **Completed**; **Ended** is reserved for a process that exited without reporting a result.
+- Codex activity now comes from `~/.codex/hooks.json`. The root `notify` setting in `config.toml` is left to whichever tool owns it; CodexWave's own legacy entry can still be removed from Settings.
+- Hook ownership is recognized by the helper's path inside any `CodexWave.app`, so moving the app no longer orphans installed hooks.
+- Installing hooks from a development build is refused in release builds; install the app in Applications first.
+
+### Fixed
+
+- Pending approvals and input requests from sub-agents appear in the menu even when their parent is visible. Sub-agent counts follow the correct parent, and child completions stay quiet.
+- Approval and input signals interrupt lower-priority feedback without waiting for the completion grouping window.
+- Grok Build Desktop now uses passive lifecycle hooks. Updating the integration removes CodexWave's earlier `subagentStart` permission hook and preserves other hooks. Terminal sessions report through the terminal integration even when Grok Build also loads the desktop hooks file.
+- Keyboard settings could stay changed after CodexWave was stopped mid-effect (for example by `pkill` or an update): auto-brightness off and the keyboard's inactivity timeout at one hour. CodexWave now saves the original settings before an effect, restores them on the next launch if the effect never finished, and hands the light back before exiting on SIGTERM, SIGINT, or SIGHUP. If an earlier version already left the timeout at one hour, **Settings → Signals** explains how to choose it again.
+- An approval or input signal no longer makes the keyboard flash back to its normal level before the new effect starts; it continues from the current level.
+- Stopping an effect fades back to your level instead of jumping.
+- Effects are drawn at 60 frames per second off the main thread, so a busy interface no longer makes the light stutter, and each effect starts from the level the light is actually at.
+- Pulses rise without a first-frame flash, the approval wave no longer shows a kink where its swell and echo meet, and the running glow is a continuous, slower breath instead of dipping to dark every eight seconds.
+
+### Removed
+
+- The terminal command helper (`codexwave run`), the **Install Command Helper** button, and the `~/.local/bin/codexwave` link. CodexWave removes its own link on launch and leaves any other file at that path unchanged. Saved selections, profiles, and history entries for the retired Command agent are dropped.
 
 ## 1.4.8 (local development)
 

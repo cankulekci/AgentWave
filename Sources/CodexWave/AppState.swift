@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 import OSLog
+import CodexWaveAdapters
 import CodexWaveCore
 import Darwin
 
@@ -29,16 +30,11 @@ final class AppState: ObservableObject {
     @Published var hookStatus: HookInstallStatus = .notInstalled
     @Published var hookMessage: String = ""
     @Published var hookCanRestorePrevious: Bool = false
-    @Published var piHookStatus: PiHookInstallStatus = .notInstalled
-    @Published var piHookMessage: String = ""
-    @Published var enabledAgentIDs: Set<String> = Set(WatchedAgent.defaultEnabled.map(\.rawValue))
-    @Published var activeAgentCounts: [WatchedAgent: Int] = [:]
+    @Published var enabledIntegrationIDs: Set<String> = SettingsMigration.enabledIntegrations(legacyEnabledAgents: nil)
+    @Published var activeAgentCounts: [IntegrationID: Int] = [:]
 
     @Published var sessions: [ActivitySession] = []
     @Published var lastDeliveryNote = "No signals yet."
-    @Published var claudeInstalled = false
-    @Published var claudeMessage = ""
-    @Published var cliMessage = ""
     @Published var notificationStatus = "Not requested"
     @Published var notificationsEnabled = false
     @Published var groupCompletions = true
@@ -47,6 +43,8 @@ final class AppState: ObservableObject {
     @Published var profiles: [String: SignalProfile] = [:]
     let tracker = ActivityTracker()
     let feedback = FeedbackCoordinator()
+    let registry: IntegrationRegistry
+    let hosts: HostAdapterCoordinator
     private var maintenanceTimer: Timer?
     private var lastReminders: [String: Date] = [:]
 
@@ -64,6 +62,11 @@ final class AppState: ObservableObject {
     private var iconResetTimer: Timer?
 
     init() {
+        registry = IntegrationRegistry(hookPath: Self.bundledHookPath, hookIntegrations: AppState.hookIntegrations)
+        let registry = self.registry, tracker = self.tracker
+        var enabledLookup: (IntegrationID) -> Bool = { _ in false }
+        hosts = HostAdapterCoordinator(adapters: HostAdapterCoordinator.defaultAdapters(), tracker: tracker, registry: registry,
+                                       isGoverned: { enabledLookup($0) })
         animator.controller = backlight
         animator.mayStartLight = { [weak self] in
             guard let self else { return false }
@@ -72,7 +75,7 @@ final class AppState: ObservableObject {
         }
         feedback.animator = animator
         feedback.backlight = backlight
-        feedback.isAgentEnabled = { [weak self] in self?.isAgentEnabled($0) ?? false }
+        feedback.isIntegrationEnabled = { [weak self] in self?.isEnabled($0) ?? false }
         feedback.isFocused = { [weak self] in self?.isSilenced ?? false }
         feedback.onIdle = { [weak self] in self?.resumeRunningWaveIfNeeded() }
         feedback.onRecord = { [weak self] in self?.record($0) }
@@ -93,7 +96,7 @@ final class AppState: ObservableObject {
         tracker.onOutcome = { [weak self] session, kind in
             self?.playOutcome(kind: kind, source: session.source, detail: session.title,
                               subject: session.title,
-                              requiredAgent: session.agent, ownerBundleID: session.ownerBundleID)
+                              requiredIntegration: session.governingIntegration, ownerBundleID: session.ownerBundleID)
         }
         watcher.onSnapshot = { [weak self] snapshot in self?.tracker.apply(snapshot) }
 
@@ -151,8 +154,7 @@ final class AppState: ObservableObject {
         }
         startAmbientLightTimer()
         refreshHookStatus()
-        refreshPiHookStatus()
-        refreshClaudeStatus()
+        registry.refreshAll()
         startMaintenance()
         Task { [weak self] in
             guard let self else { return }
@@ -163,11 +165,17 @@ final class AppState: ObservableObject {
         }
 
         applyEnabledAgentsToWatcher()
+        enabledLookup = { [weak self] id in (self?.isWatching ?? false) && (self?.isEnabled(id) ?? false) }
+        syncHosts()
         if isWatching {
             watcher.start()
         } else {
             statusMessage = "Paused"
         }
+    }
+
+    private func syncHosts() {
+        hosts.sync(enabled: Set(enabledIntegrationIDs.compactMap(IntegrationID.init(rawValue:))), watching: isWatching)
     }
 
     var hapticSeconds: TimeInterval {
@@ -192,23 +200,31 @@ final class AppState: ObservableObject {
 
     var menuIcon: String {
         if !isWatching { return "pause.circle" }
-        if sessions.contains(where: { $0.kind == .approval }) { return "exclamationmark.triangle" }
+        if sessions.contains(where: { $0.state == .waitingApproval }) { return "exclamationmark.triangle" }
+        if sessions.contains(where: { $0.state == .waitingInput }) { return "questionmark.bubble" }
         if isAgentRunning { return "waveform" }
         switch lastKind {
         case .skipped: return "keyboard.badge.eye"
         case .approval: return "exclamationmark.triangle"
+        case .input: return "questionmark.bubble"
         case .failure: return "xmark.circle"
+        case .cancelled: return "minus.circle"
         case .success: return "checkmark.circle"
         case .ended: return "stop.circle"
         default: return "keyboard"
         }
     }
 
-    var hookPath: String {
+    var hookPath: String { Self.bundledHookPath }
+
+    static var bundledHookPath: String {
         Bundle.main.bundleURL
             .appendingPathComponent("Contents/MacOS/\(CodexNotifyHook.executableName)")
             .path
     }
+
+    /// Every integration whose events arrive through the mailbox.
+    static var hookIntegrations: [any HookIntegration] { HookConfigIntegrations.all + PluginIntegrations.all }
 
     func shouldPlayAnimation(lux: Float) -> Bool {
         SmartLightPolicy.shouldPlay(
@@ -260,6 +276,7 @@ final class AppState: ObservableObject {
 
     func toggleWatching() {
         isWatching.toggle()
+        syncHosts()
         if isWatching {
             statusMessage = "Watching for agents..."
             watcher.start()
@@ -290,30 +307,35 @@ final class AppState: ObservableObject {
         )
     }
 
-    func isAgentEnabled(_ agent: WatchedAgent) -> Bool {
-        enabledAgentIDs.contains(agent.rawValue)
+    func isEnabled(_ integration: IntegrationID) -> Bool {
+        enabledIntegrationIDs.contains(integration.rawValue)
     }
 
-    func setAgent(_ agent: WatchedAgent, enabled: Bool) {
+    func isAgentEnabled(_ agent: WatchedAgent) -> Bool { isEnabled(agent.integration) }
+
+    func setIntegration(_ integration: IntegrationID, enabled: Bool) {
         if enabled {
-            enabledAgentIDs.insert(agent.rawValue)
+            enabledIntegrationIDs.insert(integration.rawValue)
         } else {
-            enabledAgentIDs.remove(agent.rawValue)
-            tracker.disable(agent)
-            feedback.remove(agent: agent)
+            enabledIntegrationIDs.remove(integration.rawValue)
+            tracker.disable(integration)
+            feedback.remove(integration: integration)
         }
-        UserDefaults.standard.set(Array(enabledAgentIDs), forKey: "enabledAgents")
+        UserDefaults.standard.set(Array(enabledIntegrationIDs).sorted(), forKey: SettingsMigration.enabledIntegrationsKey)
         applyEnabledAgentsToWatcher()
+        syncHosts()
         refreshCombinedActivity()
-        if enabled, agent.usesLifecycleSignals, isWatching {
+        if enabled, isWatching {
             notifyListener.restoreActiveEvents { [weak self] event in
                 self?.handleNotify(event)
             }
         }
     }
 
+    func setAgent(_ agent: WatchedAgent, enabled: Bool) { setIntegration(agent.integration, enabled: enabled) }
+
     private func applyEnabledAgentsToWatcher() {
-        watcher.updateEnabledAgents(Set(enabledAgentIDs.compactMap(WatchedAgent.init(rawValue:))))
+        watcher.updateEnabledAgents(Set(enabledIntegrationIDs.compactMap(WatchedAgent.init(rawValue:))))
     }
 
     func installHook(replacingExisting: Bool = false) {
@@ -413,50 +435,6 @@ final class AppState: ObservableObject {
         hookCanRestorePrevious = fileManager.fileExists(atPath: CodexNotifyHook.backupConfigURL.path)
     }
 
-    func installPiHook() {
-        do {
-            let changed = try PiLifecycleHook.install(hookPath: hookPath)
-            piHookMessage = changed
-                ? "Pi integration installed. Run /reload in open Pi sessions, or restart Pi."
-                : "Pi integration is already installed."
-            logger.log("Installed Pi lifecycle integration")
-        } catch {
-            piHookMessage = "Could not install the Pi integration: \(error.localizedDescription)"
-            logger.error("Pi integration install failed: \(error.localizedDescription)")
-        }
-        refreshPiHookStatus()
-    }
-
-    func removePiHook() {
-        do {
-            let changed = try PiLifecycleHook.remove()
-            piHookMessage = changed
-                ? "Pi integration removed. Run /reload in open Pi sessions, or restart Pi."
-                : "Pi integration was not installed."
-            logger.log("Removed Pi lifecycle integration")
-        } catch {
-            piHookMessage = "Could not remove the Pi integration: \(error.localizedDescription)"
-            logger.error("Pi integration removal failed: \(error.localizedDescription)")
-        }
-        refreshPiHookStatus()
-    }
-
-    func refreshPiHookStatus() {
-        let url = PiLifecycleHook.defaultExtensionURL
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: url.path) else {
-            piHookStatus = .notInstalled
-            return
-        }
-        do {
-            let contents = try String(contentsOf: url, encoding: .utf8)
-            piHookStatus = PiLifecycleHook.status(contents: contents, hookPath: hookPath)
-        } catch {
-            piHookStatus = .conflict
-            piHookMessage = "Could not read the Pi integration: \(error.localizedDescription)"
-        }
-    }
-
     private func minimizeLegacyHookBackup() {
         let url = CodexNotifyHook.backupConfigURL
         guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -474,15 +452,24 @@ final class AppState: ObservableObject {
     }
 
     private func handleNotify(_ event: CodexNotifyEvent) {
-        guard isWatching, isAgentEnabled(event.agent) else {
-            lastDeliveryNote = isWatching ? "Event ignored: this agent is disabled." : "Event ignored: monitoring is paused."
+        // A session inside a host is governed by the host's switch; direct sessions by the agent's.
+        let governing = event.hostIntegration ?? event.integration
+        guard isWatching, isEnabled(governing) else {
+            lastDeliveryNote = isWatching ? "Event ignored: \(governing.displayName) is disabled." : "Event ignored: monitoring is paused."
             return
         }
+        // Once the Codex hooks report turns, the legacy notify entry would only duplicate them.
+        if event.schema == 1, event.integration == .codex, event.processID == nil,
+           registry.statuses[.codex]?.isInstalled == true {
+            lastDeliveryNote = "Legacy Codex notify event ignored: the Codex hooks are installed."
+            return
+        }
+        if event.source == .notify, !event.replayed { registry.recordLiveEvent(event.integration) }
         tracker.receive(event)
     }
 
     private func refreshCombinedActivity() {
-        activeAgentCounts = sessions.reduce(into: [:]) { $0[$1.agent, default: 0] += 1 }
+        activeAgentCounts = sessions.reduce(into: [:]) { $0[$1.governingIntegration, default: 0] += 1 }
         isAgentRunning = !sessions.isEmpty
         if sessions.isEmpty {
             runStartedAt = nil
@@ -500,24 +487,24 @@ final class AppState: ObservableObject {
             }
             updateRunningStatus()
             if runningGlowEnabled, shouldPlayAnimation(lux: currentLux), !feedback.isBusy, !animator.isAnimating,
-               !sessions.contains(where: { $0.kind == .approval }) {
+               !sessions.contains(where: { $0.kind.isAttention }) {
                 animator.playLoopingWave(intensity: liveIntensity(silenced: isSilenced))
             }
         }
     }
 
     func playOutcome(kind: SignalKind, source: SignalSource, detail: String,
-                     subject: String, requiredAgent: WatchedAgent? = nil,
+                     subject: String, requiredIntegration: IntegrationID? = nil,
                      ownerBundleID: String? = nil, record: Bool = true) {
         updateFeedbackSettings()
-        let profile = resolvedProfile(agent: requiredAgent, kind: kind)
+        let profile = resolvedProfile(agent: requiredIntegration, kind: kind)
         feedback.submit(FeedbackRequest(kind: kind, source: source, subject: subject, detail: detail,
-            agent: requiredAgent, ownerBundleID: ownerBundleID, profile: profile,
+            integration: requiredIntegration, ownerBundleID: ownerBundleID, profile: profile,
             record: record))
     }
 
     private func resumeRunningWaveIfNeeded() {
-        guard isWatching, isAgentRunning, !feedback.isBusy, !sessions.contains(where: { $0.kind == .approval }) else { return }
+        guard isWatching, isAgentRunning, !feedback.isBusy, !sessions.contains(where: { $0.kind.isAttention }) else { return }
         lastKind = .running
         updateRunningStatus()
         guard runningGlowEnabled, !animator.isAnimating, shouldPlayAnimation(lux: currentLux) else { return }
@@ -575,9 +562,12 @@ final class AppState: ObservableObject {
     }
 
     private func updateRunningStatus() {
-        let waiting = sessions.filter { $0.kind == .approval }.count
+        let waiting = sessions.filter { $0.state == .waitingApproval }.count
+        let input = sessions.filter { $0.state == .waitingInput }.count
         if waiting > 0 {
             statusMessage = waiting == 1 ? "1 job needs approval" : "\(waiting) jobs need approval"
+        } else if input > 0 {
+            statusMessage = input == 1 ? "1 job needs input" : "\(input) jobs need input"
         } else {
             let suffix = elapsedText.isEmpty ? "" : " · \(elapsedText)"
             statusMessage = "\(activeAgentSummary) running\(suffix)"
@@ -658,11 +648,49 @@ final class AppState: ObservableObject {
                 )
             }
         }
-        if let saved = UserDefaults.standard.array(forKey: "enabledAgents") as? [String] {
-            enabledAgentIDs = Set(saved)
-            if UserDefaults.standard.object(forKey: "commandAgentAdded") == nil {
-                enabledAgentIDs.insert(WatchedAgent.command.rawValue)
-                UserDefaults.standard.set(true, forKey: "commandAgentAdded")
+        loadEnabledIntegrations()
+        retireCommandIntegration()
+    }
+
+    /// Schema 2 moved `enabledAgents` to `enabledIntegrations`. The eight original
+    /// agents keep their selection; newer integrations start off after an upgrade.
+    private func loadEnabledIntegrations() {
+        let defaults = UserDefaults.standard
+        if defaults.integer(forKey: SettingsMigration.schemaVersionKey) >= SettingsMigration.schemaVersion,
+           let saved = defaults.array(forKey: SettingsMigration.enabledIntegrationsKey) as? [String] {
+            enabledIntegrationIDs = SettingsMigration.sanitizedEnabledIntegrations(saved)
+            return
+        }
+        let legacy = defaults.array(forKey: SettingsMigration.legacyEnabledAgentsKey) as? [String]
+        enabledIntegrationIDs = SettingsMigration.enabledIntegrations(legacyEnabledAgents: legacy)
+        defaults.set(Array(enabledIntegrationIDs).sorted(), forKey: SettingsMigration.enabledIntegrationsKey)
+        defaults.set(SettingsMigration.schemaVersion, forKey: SettingsMigration.schemaVersionKey)
+        defaults.removeObject(forKey: SettingsMigration.legacyEnabledAgentsKey)
+    }
+
+    /// One-time cleanup for the removed terminal-command feature. Only
+    /// CodexWave-owned records and links are touched.
+    private func retireCommandIntegration() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "commandAgentAdded")
+        let filteredHistory = LegacyCommandMigration.history(filtering: recent)
+        if filteredHistory.count != recent.count {
+            recent = filteredHistory
+            if let encoded = try? JSONEncoder().encode(recent) { defaults.set(encoded, forKey: "recentCompletions") }
+        }
+        if let data = defaults.data(forKey: "signalProfiles"),
+           let saved = try? JSONDecoder().decode([String: SignalProfile].self, from: data) {
+            let filtered = LegacyCommandMigration.profiles(filtering: saved)
+            if filtered.count != saved.count, let encoded = try? JSONEncoder().encode(filtered) {
+                defaults.set(encoded, forKey: "signalProfiles")
+            }
+        }
+        let link = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codexwave")
+        LegacyCommandMigration.removeHelperLink(at: link)
+        let mailbox = CodexNotifyHook.applicationSupportDirectory
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: mailbox.path) {
+            for name in names where LegacyCommandMigration.isRetiredStateFileName(name) {
+                try? FileManager.default.removeItem(at: mailbox.appendingPathComponent(name))
             }
         }
     }
@@ -693,20 +721,23 @@ final class AppState: ObservableObject {
         }.store(in: &cancellables)
     }
 
-    func resolvedProfile(agent: WatchedAgent?, kind: SignalKind) -> SignalProfile {
-        if let agent, let profile = profiles[SignalProfile.key(agent: agent, kind: kind)] { return profile }
-        return SignalProfile(pattern: AnimationPattern.forSignal(kind, user: selectedPattern), sound: soundEnabled,
-            hapticDuration: hapticSeconds * kind.hapticDurationFactor, intensity: intensity)
+    func resolvedProfile(agent: IntegrationID?, kind: SignalKind) -> SignalProfile {
+        if let agent, let profile = profiles[SignalProfile.key(integration: agent, kind: kind)] { return profile }
+        // Input requests are quieter than approvals by default; cancellations are subdued failures.
+        let sound = kind == .input ? false : soundEnabled
+        let level = kind == .cancelled ? intensity * 0.7 : intensity
+        return SignalProfile(pattern: AnimationPattern.forSignal(kind, user: selectedPattern), sound: sound,
+            hapticDuration: hapticSeconds * kind.hapticDurationFactor, intensity: level)
     }
 
-    func saveProfile(_ profile: SignalProfile?, agent: WatchedAgent, kind: SignalKind) {
-        profiles[SignalProfile.key(agent: agent, kind: kind)] = profile
+    func saveProfile(_ profile: SignalProfile?, agent: IntegrationID, kind: SignalKind) {
+        profiles[SignalProfile.key(integration: agent, kind: kind)] = profile
         if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "signalProfiles") }
     }
 
-    func previewProfile(agent: WatchedAgent, kind: SignalKind) {
+    func previewProfile(agent: IntegrationID, kind: SignalKind) {
         playOutcome(kind: kind, source: .test, detail: "Profile preview",
-                    subject: agent.displayName, requiredAgent: agent)
+                    subject: agent.displayName, requiredIntegration: agent)
     }
 
     private func updateFeedbackSettings() {
@@ -729,50 +760,16 @@ final class AppState: ObservableObject {
                     guard self.lastReminders[session.id].map({ now.timeIntervalSince($0) < 60 }) != true else { continue }
                     self.lastReminders[session.id] = now
                     self.playOutcome(kind: .approval, source: .notify, detail: session.title,
-                        subject: session.title, requiredAgent: session.agent,
+                        subject: session.title, requiredIntegration: session.governingIntegration,
                         ownerBundleID: session.ownerBundleID, record: false)
                 }
-                self.lastReminders = self.lastReminders.filter { id, _ in self.sessions.contains { $0.id == id && $0.kind == .approval } }
+                self.lastReminders = self.lastReminders.filter { id, _ in self.sessions.contains { $0.id == id && $0.state == .waitingApproval } }
             }
         }
         maintenanceTimer?.tolerance = 0.5
     }
 
     func acknowledgeApproval(_ id: String) { tracker.acknowledge(id) }
-
-    func refreshClaudeStatus() {
-        claudeInstalled = ClaudeLifecycleHook.isInstalled(try? Data(contentsOf: ClaudeLifecycleHook.settingsURL), hookPath: hookPath)
-    }
-
-    func setClaudeIntegration(installed: Bool) {
-        do {
-            try ClaudeLifecycleHook.update(hookPath: hookPath, install: installed)
-            claudeMessage = installed ? "Installed. Restart existing Claude sessions to load the hooks." : "Removed. Other hooks were preserved."
-        } catch { claudeMessage = "Could not change Claude integration: \(error.localizedDescription)" }
-        refreshClaudeStatus()
-    }
-
-    var cliPath: String {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codexwave").path
-    }
-
-    func installCommandHelper() {
-        do {
-            let url = URL(fileURLWithPath: cliPath)
-            let fm = FileManager.default
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if (try? fm.destinationOfSymbolicLink(atPath: url.path)) == hookPath {
-                cliMessage = "Command helper is installed at \(cliPath)."
-                return
-            }
-            guard !fm.fileExists(atPath: url.path), (try? fm.attributesOfItem(atPath: url.path)) == nil else {
-                cliMessage = "An unrelated file exists at \(cliPath). It was left unchanged."
-                return
-            }
-            try fm.createSymbolicLink(atPath: url.path, withDestinationPath: hookPath)
-            cliMessage = "Installed at \(cliPath). Use the full path if ~/.local/bin is not on PATH."
-        } catch { cliMessage = "Could not install command helper: \(error.localizedDescription)" }
-    }
 
     private func persist<T>(_ publisher: some Publisher<T, Never>, key: String) {
         publisher

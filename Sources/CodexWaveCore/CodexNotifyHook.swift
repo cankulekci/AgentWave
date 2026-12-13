@@ -21,6 +21,21 @@ public enum HookEditError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// How the root `notify` setting in `~/.codex/config.toml` relates to CodexWave.
+/// `hooks.json` is the current integration; `notify` is the pre-1.5 path that
+/// may still be present, possibly wrapped by another tool's chaining command.
+public enum LegacyNotifyStatus: Equatable, Sendable {
+    /// No root `notify` key, or no config at all.
+    case none
+    /// `notify` is exactly CodexWave's single-argument helper invocation.
+    case ownedByCodexWave
+    /// Another tool's `notify` command mentions the CodexWave helper (for
+    /// example a `--previous-notify` chain). Only that tool can unwind it.
+    case chainedByOtherTool
+    /// `notify` belongs to another tool and does not involve CodexWave.
+    case otherTool
+}
+
 public struct HookInstallPlan: Equatable, Sendable {
     public let updatedConfig: String
     public let previousNotify: String?
@@ -73,7 +88,8 @@ public enum CodexNotifyHook {
         return applicationSupportDirectory.appendingPathComponent(fileName)
     }
 
-    public static func activeStateURL(agent: WatchedAgent, processID: Int32) -> URL? {
+    /// Schema-1 marker location, kept only so leftover files can be migrated.
+    public static func legacyActiveStateURL(agent: WatchedAgent, processID: Int32) -> URL? {
         guard agent.usesLifecycleSignals, processID > 0 else { return nil }
         return applicationSupportDirectory
             .appendingPathComponent("\(activeStateFilePrefix)\(agent.rawValue)-\(processID).json")
@@ -96,8 +112,8 @@ public enum CodexNotifyHook {
         }
 
         var sanitized: [String: Any] = ["type": event.type]
-        if event.agent != .codex || object["agent"] != nil {
-            sanitized["agent"] = event.agent.rawValue
+        if event.integration != .codex || object["agent"] != nil {
+            sanitized["agent"] = event.integration.rawValue
         }
         if let processID = event.processID {
             sanitized["pid"] = Int(processID)
@@ -135,6 +151,51 @@ public enum CodexNotifyHook {
         case .absent:
             return .notInstalled
         }
+    }
+
+    /// Classifies the legacy root `notify` assignment. Removal through
+    /// `removingInstall`/`restoringInstall` is only meaningful for `.ownedByCodexWave`.
+    public static func legacyNotifyStatus(configText: String?, hookPath: String = "/Applications/CodexWave.app/Contents/MacOS/codexwave-hook") -> LegacyNotifyStatus {
+        switch status(configText: configText, hookPath: hookPath) {
+        case .missingConfig, .notInstalled:
+            return .none
+        case .installed:
+            return .ownedByCodexWave
+        case .otherNotify:
+            guard let configText, let assignment = notifyAssignment(in: configText) else { return .otherTool }
+            return mentionsHelper(assignment, hookPath: hookPath) ? .chainedByOtherTool : .otherTool
+        }
+    }
+
+    /// True when the assignment's string values name the CodexWave helper, in
+    /// any install location. Chaining tools store the previous notify as JSON
+    /// inside a TOML string, so escaped slashes are normalised away first.
+    private static func mentionsHelper(_ assignment: String, hookPath: String) -> Bool {
+        let normalized = strippingComments(assignment).replacingOccurrences(of: "\\", with: "")
+        let normalizedHook = hookPath.replacingOccurrences(of: "\\", with: "")
+        return normalized.contains(OwnershipMatcher.helperPathSuffix) || (!normalizedHook.isEmpty && normalized.contains(normalizedHook))
+    }
+
+    private static func strippingComments(_ text: String) -> String {
+        var result = ""
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            var quote: Character?
+            var escaped = false
+            for character in line {
+                if let active = quote {
+                    if active == "\"", escaped { escaped = false }
+                    else if active == "\"", character == "\\" { escaped = true }
+                    else if character == active { quote = nil }
+                } else if character == "#" {
+                    break
+                } else if character == "\"" || character == "'" {
+                    quote = character
+                }
+                result.append(character)
+            }
+            result.append("\n")
+        }
+        return result
     }
 
     public static func applyingInstall(to configText: String?, hookPath: String) throws -> String {

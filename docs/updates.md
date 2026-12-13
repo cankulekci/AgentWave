@@ -6,15 +6,15 @@ CodexWave uses Sparkle to download and install signed updates from GitHub. No Gi
 
 Choose **Check for Updates…** in the menu, or open **Settings → Updates**. Daily checks are enabled by default while the app is running. You choose when to install and restart.
 
-The feed and release downloads must be publicly accessible. While this repository is private, online checks are unavailable. Making the repository public exposes the existing feed and release URLs; no app configuration change is needed. A failed check is never reported as “up to date.”
+The feed and release downloads are served from the public AgentWave repository. If a check fails, the app shows the error.
 
-Versions 1.4.0 and 1.4.1 used an experimental authenticated channel. Install 1.4.2 or later once to use account-free updates. The app removes its old authentication preference and attempts to delete any token those previews saved in Keychain. It does not change your GitHub CLI sign-in.
+Versions 1.4.0 and 1.4.1 used an experimental authenticated channel. Install 1.5.0 or later once to use account-free updates. The app removes its old authentication preference and attempts to delete any token those previews saved in Keychain. Your GitHub CLI sign-in stays active.
 
 ## Publishing an update
 
 1. Increment `CFBundleVersion` and update `CFBundleShortVersionString` in `Resources/Info.plist`. Keep the embedded signing key unchanged.
 2. Update `docs/update-notes.md` with the changes users should see.
-3. Merge into `main` and wait for all three required CI checks on that commit.
+3. Merge into `main` and wait for the macOS 26 Apple silicon, macOS 15 Apple silicon, and macOS 15 Intel CI checks on that commit.
 4. Run **Publish update** from GitHub Actions on `main`.
 
 The publisher builds the verified commit as a universal app in a fresh detached worktree, signs the archive and feed with Ed25519, publishes a preview release, and advances `appcast.xml` on the `updates` branch. It can prepare releases while the repository is private and continues to work after it becomes public. It never changes repository visibility.
@@ -22,7 +22,7 @@ The publisher builds the verified commit as a universal app in a fresh detached 
 The feed URL is:
 
 ```text
-https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml
+https://raw.githubusercontent.com/cankulekci/AgentWave/updates/appcast.xml
 ```
 
 Archives use ordinary GitHub release download URLs, with the release tag and ZIP filename in the path. Neither request carries credentials. Release tags use `preview-vX.Y.Z-bN` and build numbers must increase.

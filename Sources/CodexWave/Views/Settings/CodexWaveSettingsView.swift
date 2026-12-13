@@ -7,7 +7,7 @@ struct CodexWaveSettingsView: View {
     @ObservedObject private var loginItems: LoginItemManager
     @ObservedObject private var updates: UpdateManager
     @State private var selectedPane: SettingsPane = .general
-    @State private var profileAgent: WatchedAgent = .pi
+    @State private var profileAgent: IntegrationID = .claude
     @State private var profileKind: SignalKind = .success
 
     init(state: AppState, loginItems: LoginItemManager, updates: UpdateManager) {
@@ -104,9 +104,29 @@ private struct GeneralSettingsView: View {
 
 private struct SignalSettingsView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var backlight: KeyboardBacklightController
+
+    init(state: AppState) {
+        self.state = state
+        self.backlight = state.backlight
+    }
 
     var body: some View {
         Form {
+            if backlight.idleTimeoutNeedsRepair {
+                Section {
+                    Label("Your keyboard backlight's inactivity timeout is set to one hour", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(AppAppearance.warning)
+                    Text("An earlier CodexWave version changed this setting during an effect and was stopped before it could restore it. CodexWave now restores it automatically, but the original value is unknown. Choose your preferred timeout under Keyboard → Turn keyboard backlight off after inactivity.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Keyboard Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+            }
             Section("Keyboard signal") {
                 Picker("Pattern", selection: $state.selectedPattern) {
                     ForEach(AnimationPattern.allCases) { pattern in
@@ -187,171 +207,98 @@ private struct SignalSettingsView: View {
             }
         }
         .settingsFormAppearance()
+        .onAppear { backlight.refreshIdleTimeoutRepair() }
     }
 }
 
 private struct AgentSettingsView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var registry: IntegrationRegistry
     @State private var confirmReplacement = false
+
+    init(state: AppState) {
+        self.state = state
+        self.registry = state.registry
+    }
 
     var body: some View {
         Form {
-            Section("Watch") {
-                ForEach(WatchedAgent.allCases) { agent in
-                    Toggle(agent.settingsLabel, isOn: enabledBinding(for: agent))
+            Section("Agents") {
+                ForEach(IntegrationID.agents) { integration in
+                    row(for: integration)
                 }
-                Text("Idle interactive terminals are ignored. Pi and integrated Claude sessions report activity events. Other agents use explicit one-shot commands.")
+                Text("Idle interactive terminals are ignored. Integrations report activity events; agents without one use explicit one-shot commands. \"Live verified\" appears only after a real session has reported through the integration.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Claude activity integration") {
-                LabeledContent("Status", value: state.claudeInstalled ? "Installed" : "Not installed")
-                Text("Tracks interactive work, permission prompts, response endings, and reported API failures. Existing hooks are preserved.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button(state.claudeInstalled ? "Remove Claude Integration" : "Install Claude Integration") {
-                    state.setClaudeIntegration(installed: !state.claudeInstalled)
+            Section("Hosts") {
+                ForEach(IntegrationID.hosts) { integration in
+                    row(for: integration)
                 }
-                if !state.claudeMessage.isEmpty {
-                    Text(state.claudeMessage).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Pi activity integration") {
-                LabeledContent("Status", value: piHookStatusText)
-                Text(piHookExplanation)
+                Text("A host runs agents on your behalf. Its switch governs every session that runs inside it, including agents with their own integration.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
 
-                switch state.piHookStatus {
-                case .installed:
-                    Button("Remove Pi Integration", role: .destructive) {
-                        state.removePiHook()
-                    }
-                case .needsUpdate:
-                    Button("Update Pi Integration") {
-                        state.installPiHook()
-                    }
-                case .notInstalled:
-                    Button("Install Pi Integration") {
-                        state.installPiHook()
-                    }
-                case .conflict:
-                    EmptyView()
-                }
-
-                if !state.piHookMessage.isEmpty {
-                    Text(state.piHookMessage)
+            if state.hookStatus != .missingConfig || state.hookCanRestorePrevious {
+                Section("Codex legacy notify") {
+                    LabeledContent("Status", value: hookStatusText)
+                    Text(hookExplanation)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-
-                Text("Only the event state, process ID, and final project folder name are passed locally to CodexWave.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Codex turn hook") {
-                LabeledContent("Status", value: hookStatusText)
-                Text(hookExplanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                switch state.hookStatus {
-                case .installed:
-                    Button(state.hookCanRestorePrevious ? "Remove and Restore Previous Hook" : "Remove Hook",
-                           role: .destructive) {
-                        state.removeHook()
+                    switch state.hookStatus {
+                    case .installed:
+                        Button(state.hookCanRestorePrevious ? "Remove and Restore Previous Notify" : "Remove Legacy Notify",
+                               role: .destructive) {
+                            state.removeHook()
+                        }
+                    case .otherNotify, .missingConfig, .notInstalled:
+                        EmptyView()
                     }
-                case .otherNotify:
-                    Button("Replace Existing Hook…") {
-                        confirmReplacement = true
-                    }
-                case .missingConfig, .notInstalled:
-                    Button("Install Codex Hook") {
-                        state.installHook()
+                    if !state.hookMessage.isEmpty {
+                        Text(state.hookMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
                 }
-
-                if !state.hookMessage.isEmpty {
-                    Text(state.hookMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-
-                Text("The hook passes only the event type and final project folder name. Temporary files are deleted after use.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .settingsFormAppearance()
         .onAppear {
-            state.refreshClaudeStatus()
-            state.refreshPiHookStatus()
+            registry.refreshAll()
             state.refreshHookStatus()
-        }
-        .confirmationDialog(
-            "Replace the existing Codex notify command?",
-            isPresented: $confirmReplacement,
-            titleVisibility: .visible
-        ) {
-            Button("Replace and Keep Backup", role: .destructive) {
-                state.installHook(replacingExisting: true)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("CodexWave will preserve the current notify command and restore it in place when you remove the hook. Other config changes remain untouched.")
         }
     }
 
-    private func enabledBinding(for agent: WatchedAgent) -> Binding<Bool> {
-        Binding(
-            get: { state.isAgentEnabled(agent) },
-            set: { state.setAgent(agent, enabled: $0) }
+    private func row(for integration: IntegrationID) -> some View {
+        IntegrationRowView(
+            row: registry.row(for: integration, enabled: state.isEnabled(integration)),
+            toggle: { state.setIntegration(integration, enabled: $0) },
+            install: { registry.install(integration) },
+            remove: { registry.remove(integration) },
+            hostAction: integration.role == .host ? { state.hosts.perform($0, on: integration) } : nil
         )
     }
 
     private var hookStatusText: String {
         switch state.hookStatus {
-        case .installed: return "Installed"
-        case .otherNotify: return "Another notify command is configured"
+        case .installed: return "CodexWave notify entry present"
+        case .otherNotify: return "Another tool owns the notify setting"
         case .missingConfig: return "Codex config not created yet"
-        case .notInstalled: return "Not installed"
-        }
-    }
-
-    private var piHookStatusText: String {
-        switch state.piHookStatus {
-        case .installed: return "Installed"
-        case .needsUpdate: return "Update available"
-        case .notInstalled: return "Not installed"
-        case .conflict: return "Existing file left unchanged"
-        }
-    }
-
-    private var piHookExplanation: String {
-        switch state.piHookStatus {
-        case .installed:
-            return "Pi reports when real agent work starts and when it settles. An idle Pi prompt stays idle in CodexWave."
-        case .needsUpdate:
-            return "Update the managed extension, then run /reload in open Pi sessions."
-        case .notInstalled:
-            return "Install the local extension for accurate Pi activity. Open Pi sessions need /reload once."
-        case .conflict:
-            return "~/.pi/agent/extensions/codexwave.ts already contains something else. CodexWave will not overwrite it."
+        case .notInstalled: return "No notify entry"
         }
     }
 
     private var hookExplanation: String {
         switch state.hookStatus {
         case .installed:
-            return "Codex turns can signal completion without waiting for the CLI process to exit."
+            return "Earlier versions reported Codex turn completion through the root notify setting. The Codex hooks above replace it; while they are installed, notify events are ignored."
         case .otherNotify:
-            return "Installing CodexWave will replace the current notify command after confirmation and keep a private backup."
+            return "The notify setting in ~/.codex/config.toml belongs to another tool and is left unchanged. Codex activity comes from the hooks above."
         case .missingConfig, .notInstalled:
-            return "Optional. Adds a local notify command to ~/.codex/config.toml."
+            return "Codex activity comes from the hooks above. No notify entry is needed."
         }
     }
 }

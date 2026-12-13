@@ -7,9 +7,14 @@ final class PiLifecycleHookTests: XCTestCase {
             hookPath: "/Applications/Codex \"Wave\".app/Contents/MacOS/codexwave-hook"
         )
 
+        XCTAssertTrue(source.hasPrefix("// CodexWave Pi lifecycle bridge — managed file, version 2\n"))
         XCTAssertTrue(source.contains("pi.on(\"agent_start\""))
+        XCTAssertTrue(source.contains("pi.on(\"agent_before_settle\""))
         XCTAssertTrue(source.contains("pi.on(\"agent_settled\""))
         XCTAssertTrue(source.contains("pi.on(\"session_shutdown\""))
+        XCTAssertTrue(source.contains("execFile(HOOK, [\"event\", \"--source\", INTEGRATION]"), "the helper is invoked with the schema-2 source")
+        XCTAssertTrue(source.contains("child.stdin?.end(JSON.stringify(payload))"), "the payload travels on stdin")
+        XCTAssertFalse(source.contains("execFile(codexWaveHook, [payload]"), "the version-1 argv delivery is gone")
         XCTAssertTrue(source.contains("Codex \\\"Wave\\\".app"))
         XCTAssertFalse(source.contains("last-assistant-message"))
     }
@@ -49,6 +54,18 @@ final class PiLifecycleHookTests: XCTestCase {
         XCTAssertFalse(fileManager.fileExists(atPath: url.path))
     }
 
+    func testVersionOneExtensionIsRecognizedAndUpdated() throws {
+        let legacy = "// CodexWave Pi lifecycle bridge — managed file, version 1\nexport default function () {}\n"
+        XCTAssertEqual(PiLifecycleHook.status(contents: legacy, hookPath: "/Applications/CodexWave.app/hook"), .needsUpdate)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CodexWaveTests-\(UUID().uuidString)", isDirectory: true)
+        let url = root.appendingPathComponent("codexwave.ts")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try legacy.write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertTrue(try PiLifecycleHook.install(at: url, hookPath: "/Applications/CodexWave.app/hook"))
+        XCTAssertEqual(PiLifecycleHook.status(contents: try String(contentsOf: url), hookPath: "/Applications/CodexWave.app/hook"), .installed)
+    }
+
     func testInstallRefusesUnrelatedExistingExtension() throws {
         let fileManager = FileManager.default
         let root = fileManager.temporaryDirectory
@@ -73,13 +90,20 @@ final class PiLifecycleHookTests: XCTestCase {
 
     func testLifecycleStateFileNameIsConstrained() {
         XCTAssertEqual(
-            CodexNotifyHook.activeStateURL(agent: .pi, processID: 42)?.lastPathComponent,
+            CodexNotifyHook.legacyActiveStateURL(agent: .pi, processID: 42)?.lastPathComponent,
             "active-pi-42.json"
         )
-        XCTAssertNil(CodexNotifyHook.activeStateURL(agent: .codex, processID: 42))
-        XCTAssertNil(CodexNotifyHook.activeStateURL(agent: .pi, processID: 0))
+        XCTAssertNil(CodexNotifyHook.legacyActiveStateURL(agent: .codex, processID: 42))
+        XCTAssertNil(CodexNotifyHook.legacyActiveStateURL(agent: .pi, processID: 0))
         XCTAssertTrue(CodexNotifyHook.isActiveStateFileName("active-pi-42.json"))
         XCTAssertFalse(CodexNotifyHook.isActiveStateFileName("../active-pi-42.json"))
+        XCTAssertTrue(MarkerStore.isLegacyFileName("active-pi-42.json"))
+        let key = SessionKey(integration: .pi, instance: "0123456789abcdef", session: "fedcba9876543210")
+        let name = MarkerStore.fileName(for: key)
+        XCTAssertTrue(name.hasPrefix("active-pi-"))
+        XCTAssertEqual(name.count, "active-pi-".count + 16 + ".json".count)
+        XCTAssertFalse(MarkerStore.isLegacyFileName(name))
+        XCTAssertNotEqual(name, MarkerStore.fileName(for: SessionKey(integration: .pi, instance: key.instance, session: "0000000000000000")))
     }
 
     func testAliveInteractiveProcessDoesNotKeepASettledSessionActive() {

@@ -22,8 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS 14 · Apple Silicon
-            runner: macos-14
+          - name: macOS 26 · Apple Silicon
+            runner: macos-26
             native_arch: arm64
             package_dmg: false
           - name: macOS 15 · Apple Silicon
@@ -55,9 +55,6 @@ jobs:
       - name: Run tests
         run: swift test --jobs 2
 
-      - name: Verify command wrapper
-        run: python3 scripts/verify-command-helper.py .build/debug/codexwave-hook
-
       - name: Verify update publication rules
         run: python3 scripts/test-update-publishing.py
 
@@ -82,38 +79,7 @@ jobs:
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
 
-          hook_support="$HOME/Library/Application Support/CodexWave"
-          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
-            '{"type":"agent-turn-complete","cwd":"/tmp/CodexWave-CI"}'
-          hook_payload="$(find "$hook_support" -maxdepth 1 -type f -name 'notify-*.json' -print -quit)"
-          [[ -n "$hook_payload" ]] || {
-            echo "error: native helper did not write a handoff payload" >&2
-            exit 1
-          }
-          [[ "$(plutil -extract type raw -o - "$hook_payload")" == "agent-turn-complete" ]] || {
-            echo "error: native helper wrote an unexpected handoff payload" >&2
-            exit 1
-          }
-
-          lifecycle_pid="$$"
-          lifecycle_state="$hook_support/active-pi-$lifecycle_pid.json"
-          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
-            "{\"type\":\"codexwave-agent-start\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-CI\"}"
-          [[ -f "$lifecycle_state" ]] || {
-            echo "error: native helper did not persist Pi lifecycle state" >&2
-            exit 1
-          }
-          lifecycle_identity="$(plutil -extract process_start_usec raw -o - "$lifecycle_state")"
-          [[ "$lifecycle_identity" =~ ^[1-9][0-9]*$ ]] || {
-            echo "error: Pi lifecycle state is missing process birth identity" >&2
-            exit 1
-          }
-          .build/CodexWave.app/Contents/MacOS/codexwave-hook \
-            "{\"type\":\"codexwave-agent-settled\",\"agent\":\"pi\",\"pid\":$lifecycle_pid,\"cwd\":\"/tmp/CodexWave-CI\"}"
-          [[ ! -e "$lifecycle_state" ]] || {
-            echo "error: settled Pi lifecycle state was not removed" >&2
-            exit 1
-          }
+          python3 scripts/verify-hook-helper.py .build/CodexWave.app/Contents/MacOS/codexwave-hook
 
           cleanup_app() {
             pkill -x CodexWave >/dev/null 2>&1 || true
@@ -137,8 +103,19 @@ jobs:
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
           ./build-app.sh --dmg
-          lipo .build/CodexWave.app/Contents/MacOS/CodexWave -verify_arch arm64 x86_64
-          lipo .build/CodexWave.app/Contents/MacOS/codexwave-hook -verify_arch arm64 x86_64
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app/Contents/MacOS/codexwave-hook
           codesign --verify --strict --all-architectures --verbose=2 .build/CodexWave.app
           test -f ".build/CodexWave-$version-local-unnotarized.dmg"
+
+  macos_14_required_check:
+    # The main ruleset still requires this check name. Remove this job after the ruleset uses macOS 26.
+    name: macOS 14 · Apple Silicon
+    needs: macos
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the supported macOS build and test matrix to succeed
+        env:
+          MATRIX_RESULT: ${{ needs.macos.result }}
+        run: test "$MATRIX_RESULT" = success

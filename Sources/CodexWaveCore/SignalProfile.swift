@@ -30,8 +30,12 @@ public struct SignalProfile: Codable, Equatable, Sendable {
         self.intensity = intensity
     }
 
+    public static func key(integration: IntegrationID, kind: SignalKind) -> String {
+        "\(integration.rawValue).\(kind == .ended ? SignalKind.success.rawValue : kind.rawValue)"
+    }
+
     public static func key(agent: WatchedAgent, kind: SignalKind) -> String {
-        "\(agent.rawValue).\(kind == .ended ? SignalKind.success.rawValue : kind.rawValue)"
+        key(integration: agent.integration, kind: kind)
     }
 }
 
@@ -48,10 +52,10 @@ public struct DeliveryDecision: Equatable, Sendable {
         if !profile.light { reasons.append("Keyboard signal disabled in this profile.") }
         if brightRoom { reasons.append("Keyboard signal skipped: ambient-light protection or macOS suppression is active.") }
         if focus { reasons.append("Focus silenced sound and haptics; light intensity reduced.") }
-        if foreground && kind != .approval { reasons.append("Sound silenced: the owning app is in front.") }
+        if foreground && !kind.isAttention { reasons.append("Sound silenced: the owning app is in front.") }
         return Self(
             light: profile.light && hardwareAvailable && !brightRoom,
-            sound: profile.sound && !focus && (!foreground || kind == .approval),
+            sound: profile.sound && !focus && (!foreground || kind.isAttention),
             haptic: profile.hapticDuration > 0 && !focus,
             reasons: reasons
         )

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum GitHubUpdateChannel {
-    public static let feedURL = URL(string: "https://raw.githubusercontent.com/cankulekci/CodexWave/updates/appcast.xml")!
+    public static let feedURL = URL(string: "https://raw.githubusercontent.com/cankulekci/AgentWave/updates/appcast.xml")!
     public static let checkInterval: TimeInterval = 86_400
 
     public static func checkIsDue(now: Date, lastAttempt: Date?) -> Bool {

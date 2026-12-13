@@ -55,17 +55,17 @@ The workflow imports signing material into a temporary keychain. Configure these
 
 ## Release steps
 
+GitHub retired its macOS 14 runner. The existing required check named `macOS 14 · Apple Silicon` passes only when the supported macOS build and test matrix succeeds. Once the `main` rule requires `macOS 26 · Apple Silicon` instead, remove the old check job. The minimum deployment target is macOS 14. Test that version on a Mac where it is installed.
+
 1. Merge the intended changes into `main` after all required CI checks pass.
-2. Set `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`. Move the relevant changelog entries into a versioned, dated section, then merge that preparation change.
+2. Set `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`. Update `CHANGELOG.md` and the user-facing notes in `docs/update-notes.md`, then merge the preparation change.
 3. Test the release candidate on the Mac models and macOS versions you intend to list as supported.
 4. Create and push a tag in the exact form `vX.Y.Z`, matching `CFBundleShortVersionString`, on the prepared `main` commit.
 5. Wait for the release workflow to finish and verify the resulting release assets.
 
 Release tags are restricted to the maintainer and cannot be moved or deleted. The workflow checks that the tag points to a commit reachable from `main`, then rechecks the remote tag before publication.
 
-Before publishing, it installs the exact notarized DMG payload in Applications and runs helper and launch checks on macOS 14 Apple silicon, macOS 15 Apple silicon, and macOS 15 Intel. Those checks verify software startup; keyboard and haptic behavior still require physical hardware tests.
-
-The repository is private, so its release downloads require repository access.
+Before publishing, it installs the exact notarized DMG payload in Applications and runs helper and launch checks on macOS 26 Apple silicon, macOS 15 Apple silicon, and macOS 15 Intel. Keyboard and haptic behavior require physical hardware tests.
 
 ## Verify a release
 
